@@ -126,20 +126,7 @@ void LibraryListActivity::onEnter() {
         const int selected =
             self.activeTabIndex * 2 + (isDescending(self.sortOrder) == (self.activeTabIndex == RECENT_TAB) ? 0 : 1);
         self.optionPopup.show(StrId::STR_RICKY_LIBRARY_TOOLS, options, std::size(options), selected,
-                              [&self](int choice) {
-                                if (choice == 6) {
-                                  self.promptRebuildIndex();
-                                  return;
-                                }
-                                if (choice < 0 || choice >= 6 || self.degraded) return;
-                                const int tab = choice / 2;
-                                const bool descending = tab == RECENT_TAB ? choice % 2 == 0 : choice % 2 != 0;
-                                if (descending)
-                                  self.descendingTabs |= static_cast<uint8_t>(1u << tab);
-                                else
-                                  self.descendingTabs &= static_cast<uint8_t>(~(1u << tab));
-                                self.selectTab(tab, false);
-                              });
+                              [&self](int choice) { self.applyRickyShelfSort(choice); });
         self.requestUpdate();
       },
       this);
@@ -838,6 +825,47 @@ bool LibraryListActivity::handleCustomInput() {
 }
 
 #ifdef RICKYOS_PRODUCT
+void LibraryListActivity::applyRickyShelfSort(const int choice) {
+  if (choice == 6) {
+    promptRebuildIndex();
+    return;
+  }
+  if (choice < 0 || choice >= 6 || degraded) return;
+  RenderLock lock(*this);
+  const int tab = choice / 2;
+  const bool descending = tab == RECENT_TAB ? choice % 2 == 0 : choice % 2 != 0;
+  if (descending)
+    descendingTabs |= static_cast<uint8_t>(1u << tab);
+  else
+    descendingTabs &= static_cast<uint8_t>(~(1u << tab));
+  selectTab(tab, false);
+}
+
+void LibraryListActivity::showRickyShelfControls() {
+  RenderLock lock(*this);
+  app.clearTapFlash();
+  // One bounded menu reuses the existing popup's storage and keyboard routing.
+  // Touch keeps its direct filters and the original seven-entry tools menu.
+  static constexpr StrId options[] = {StrId::STR_RICKY_BOOKS_ALL,        StrId::STR_RICKY_BOOKS_READING,
+                                      StrId::STR_RICKY_BOOKS_UNREAD,     StrId::STR_RICKY_SORT_RECENT_DESC,
+                                      StrId::STR_RICKY_SORT_RECENT_ASC,  StrId::STR_RICKY_SORT_TITLE_ASC,
+                                      StrId::STR_RICKY_SORT_TITLE_DESC,  StrId::STR_RICKY_SORT_AUTHOR_ASC,
+                                      StrId::STR_RICKY_SORT_AUTHOR_DESC, StrId::STR_LIBRARY_REBUILD};
+  optionPopup.show(StrId::STR_RICKY_LIBRARY_TOOLS, options, std::size(options), readingFilter, [this](int choice) {
+    if (choice >= 3) {
+      applyRickyShelfSort(choice - 3);
+      return;
+    }
+    if (choice < 0) return;
+    RenderLock lock(*this);
+    readingFilter = static_cast<uint8_t>(choice);
+    applyFilter();
+    activeNav().reset();  // The controls remain reachable even when this filter is empty.
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
 // The shelf pages four books at a time. The generic list scrolls by the rows the last
 // page drew, which on a last page holding one book is one row; the shelf start rounds
 // up to its page, so swiping back from there never left the last page. Scrolling stays
@@ -855,6 +883,12 @@ bool LibraryListActivity::handleButtons() {
   // ActivityManager::loop() before any activity runs, so it cannot land in
   // the freshly opened confirmation and select its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
+#ifdef RICKYOS_PRODUCT
+    if (!mappedInput.hasTouch() && tabsFocused()) {
+      showRickyShelfControls();
+      return true;
+    }
+#endif
     if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
     } else if (isRecentSort(sortOrder)) {
@@ -875,6 +909,12 @@ bool LibraryListActivity::handleButtons() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+#ifdef RICKYOS_PRODUCT
+    if (!mappedInput.hasTouch() && tabsFocused()) {
+      showRickyShelfControls();
+      return true;
+    }
+#endif
     if (tabsFocused()) {
       stepTab(1);
       return true;
@@ -889,6 +929,23 @@ bool LibraryListActivity::handleButtons() {
 void LibraryListActivity::navigateButtons() {
   const int count = listCount();
   auto& nav = activeNav();
+#ifdef RICKYOS_PRODUCT
+  if (!mappedInput.hasTouch()) {
+    // Ring 0 is the visible More control; books remain 1..count. Include the
+    // control in both directions so filters/tools never need a touch screen.
+    const int ringSize = count + 1;
+    buttonNavigator.onNextPress([this, ringSize] { moveRingTo(ButtonNavigator::nextIndex(ringPos(), ringSize)); });
+    buttonNavigator.onPreviousPress(
+        [this, ringSize] { moveRingTo(ButtonNavigator::previousIndex(ringPos(), ringSize)); });
+    buttonNavigator.onNextContinuous([this, count, &nav] {
+      if (count > 0) moveRingTo(ButtonNavigator::nextPageIndex(selectedEntry(), count, nav.pageRows()) + 1);
+    });
+    buttonNavigator.onPreviousContinuous([this, count, &nav] {
+      if (count > 0) moveRingTo(ButtonNavigator::previousPageIndex(selectedEntry(), count, nav.pageRows()) + 1);
+    });
+    return;
+  }
+#endif
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
     navigationStartedOnTabs = tabsFocused();
@@ -1163,6 +1220,9 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
   button.inputMask = fui::InputTouch;
   button.minTouchSize = 0;
   button.styles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
+  if (!mappedInput.hasTouch() && tabsFocused() && showMainTabContentSelection()) {
+    screen.target().stroke(moreRect, fui::Paint::solid(fui::Color::Black), 2);
+  }
   fui::button(screen.frame(), moreRect, button);
   const StrId filterLabels[] = {StrId::STR_RICKY_BOOKS_ALL, StrId::STR_RICKY_BOOKS_READING,
                                 StrId::STR_RICKY_BOOKS_UNREAD};
@@ -1370,7 +1430,9 @@ void LibraryListActivity::render(RenderLock&& lock) {
 
 void LibraryListActivity::drawFooter() {
 #ifdef RICKYOS_PRODUCT
-  const auto productLabels = mainTabButtonLabels(tr(STR_BACK), tr(STR_OPEN), listCount() > 1);
+  const auto productLabels =
+      mainTabButtonLabels(tr(STR_BACK), !mappedInput.hasTouch() && tabsFocused() ? tr(STR_TOOL_MORE) : tr(STR_OPEN),
+                          !mappedInput.hasTouch() || listCount() > 1);
   GUI.drawButtonHints(renderer, productLabels.btn1, productLabels.btn2, productLabels.btn3, productLabels.btn4);
   return;
 #endif

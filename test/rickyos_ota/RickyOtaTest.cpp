@@ -137,6 +137,9 @@ bool HttpDownloader::fetchVerifiedUrl(const std::string& url, const DataCallback
     }
     return true;
   }
+  // Release notes are optional; this fixture exercises installation without
+  // the separate notes service, as a failed notes fetch must not block OTA.
+  if (url == ricky_ota::NOTES_URL) return false;
   CHECK(url == std::string(ricky_ota::SITE_BASE) + "firmware/RickyOS-test.bin");
   for (size_t i = 0; i < image.size(); i += 7) {
     if (cutDownload && i > 1000) return false;
@@ -146,6 +149,37 @@ bool HttpDownloader::fetchVerifiedUrl(const std::string& url, const DataCallback
 }
 
 int main() {
+#if FREEINK_DEVICE_WAVESHARE_EPAPER_397
+  reset();
+  // Even an available Read Pico offer must not trigger a network request or
+  // Flash write on this local Waveshare build, for either requested channel.
+  response = offer();
+  OtaUpdater updater;
+  for (auto channel : {OtaUpdater::Channel::Stable, OtaUpdater::Channel::Nightly, OtaUpdater::Channel::Stable}) {
+    CHECK(updater.checkForUpdate(channel) == OtaUpdater::NO_UPDATE);
+    CHECK(!updater.isUpdateNewer());
+    CHECK(updater.getLatestVersion().empty());
+    CHECK(updater.getOtaSize() == 0 && updater.getTotalSize() == 0 && updater.getProcessedSize() == 0);
+    CHECK(updater.getReleaseNotes().empty());
+    CHECK(updater.installUpdate() == OtaUpdater::UPDATE_OLDER_ERROR);
+  }
+  CHECK(urls.empty());
+  CHECK(begins == 0 && ends == 0 && switches == 0 && aborts == 0 && written.empty());
+  CHECK(std::string_view(board_tag::boardName(), board_tag::boardNameLen()) == "waveshare_epaper_397");
+  for (size_t chunk : {1u, 2u, 7u, 4096u}) {
+    const std::string matching = "CROSSPOINT-BOARD-V1:waveshare_epaper_397;";
+    const std::string wrong = "CROSSPOINT-BOARD-V1:readpico;";
+    board_tag::Scanner correct, rejected;
+    for (size_t offset = 0; offset < matching.size(); offset += chunk)
+      correct.feed(reinterpret_cast<const uint8_t*>(matching.data() + offset),
+                   std::min(chunk, matching.size() - offset));
+    for (size_t offset = 0; offset < wrong.size(); offset += chunk)
+      rejected.feed(reinterpret_cast<const uint8_t*>(wrong.data() + offset), std::min(chunk, wrong.size() - offset));
+    CHECK(correct.found() && !correct.mismatch());
+    CHECK(rejected.mismatch() && !rejected.found());
+  }
+  std::printf("RickyOS Waveshare OTA: %zu checks passed (offline checks, no Flash writes, board identity).\n", checks);
+#else
   reset();
   for (size_t chunk : {1u, 2u, 7u, 4096u}) {
     CHECK(parses(noUpdate, chunk));
@@ -265,4 +299,5 @@ int main() {
   std::printf(
       "RickyOS OTA: %zu checks passed (production parser/updater, real host SHA-256, simulated network/Flash).\n",
       checks);
+#endif
 }

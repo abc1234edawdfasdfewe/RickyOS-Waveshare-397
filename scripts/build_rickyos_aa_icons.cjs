@@ -23,7 +23,7 @@ function sized(svg, size) {
 }
 
 const sets = [
-  ...['transfer', 'opds', 'weread', 'stats', 'gomoku', 'calculator', 'standby'].map(name => ({
+  ...['transfer', 'opds', 'weread', 'stats', 'gomoku', 'calculator', 'standby', 'netease'].map(name => ({
     name: `ricky_app_${name}_56`, size: 56,
     svg: () => sized(fs.readFileSync(path.join(iconRoot, 'sources/rickyos/apps', name + '.svg'), 'utf8'), 56),
   })),
@@ -37,7 +37,11 @@ const sets = [
 const pageScript = fs.readFileSync(path.join(root, 'scripts/build_rickyos_page_icons.cjs'), 'utf8');
 const stroke = pageScript.match(/const STROKE = '?([\d.]+)'?/)[1];
 const pageIcons = [...pageScript.matchAll(/\['(\w+)',\s*'([\w-]+)'/g)].map(m => [m[1], m[2]]);
+// Preserve the established AA page set; adding an app badge must not change
+// the rendering of unrelated page controls. New page twins are explicit opt-ins.
+const aaPageNames = new Set(['storage', 'books', 'fonts', 'images', 'downloads', 'folder', 'upload', 'display', 'reader', 'network', 'power', 'system']);
 for (const [alias, lucideName] of pageIcons) {
+  if (!aaPageNames.has(alias)) continue;
   sets.push({
     name: `icon_ricky_${alias}_40_bits`, size: 40,
     svg: () => Buffer.from(fs.readFileSync(path.join(lucide, lucideName + '.svg'), 'utf8')
@@ -82,12 +86,17 @@ async function main() {
     rle.push(((run - 1) << 4) | level);
     total += rle.length;
     const id = set.name.replace(/_bits$/, '');
+    const guarded = set.name === 'ricky_app_netease_56';
+    if (guarded) out.push('#if CROSSPOINT_CAP_NETEASE');
     out.push(`inline constexpr uint8_t k_${id}[] = {`);
     for (let i = 0; i < rle.length; i += 20) {
       out.push('    ' + rle.slice(i, i + 20).map(b => '0x' + b.toString(16).padStart(2, '0').toUpperCase()).join(', ') + ',');
     }
     out.push('};');
+    if (guarded) out.push('#endif');
+    if (guarded) entries.push('#if CROSSPOINT_CAP_NETEASE');
     entries.push(`    {0x${fnv1a(bits).toString(16).padStart(8, '0').toUpperCase()}u, ${set.size}, ${set.size}, k_${id}, ${rle.length}},  // ${set.name}`);
+    if (guarded) entries.push('#endif');
   }
   out.push('', 'inline constexpr Icon kIcons[] = {', ...entries, '};', '', '}  // namespace ricky_aa_icons', '');
   fs.writeFileSync(path.join(iconRoot, 'rickyAaIcons.h'), out.join('\n'));

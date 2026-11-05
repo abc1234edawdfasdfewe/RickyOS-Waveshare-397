@@ -166,6 +166,13 @@ class ActivityManager {
 #endif
 #endif
   void goToCalculator();
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+  void goToMusicPlayer();
+#if CROSSPOINT_CAP_NETEASE
+  void goToNetease();
+#endif
+  void goToXiaozhi();
+#endif
 #ifndef RICKYOS_PRODUCT
   void goToAirPage();
 #endif

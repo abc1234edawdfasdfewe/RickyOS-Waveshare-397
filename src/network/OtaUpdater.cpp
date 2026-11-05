@@ -86,6 +86,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const Channel requestedCh
   (void)requestedChannel;
   channel = Channel::Stable;
   expectedSha.fill(0);
+#if FREEINK_DEVICE_WAVESHARE_EPAPER_397
+  // This local port has no approved board-specific release catalog. The
+  // published manifest belongs to Read Pico; never fetch it on Waveshare.
+  return NO_UPDATE;
+#endif
   if (std::string_view(board_tag::boardName(), board_tag::boardNameLen()) != "readpico") return WRONG_DEVICE_ERROR;
   // Fixed, bounded stack state instead of the shared 2 KiB SAX token or a full
   // JSON body allocation. It is released when this one network request ends.

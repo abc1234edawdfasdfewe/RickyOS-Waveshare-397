@@ -29,7 +29,8 @@ common modern chars like 浏 (U+6D4F, used in "浏览器") that would otherwise
 be silently dropped by the renderer (see EpdFont::getTextBounds when
 getGlyph returns nullptr).
 
-Requires:  pip install wordfreq jieba
+Ranking a smaller subset requires: pip install wordfreq jieba.
+Keeping the complete source pool needs only the Python standard library.
 """
 
 from __future__ import annotations
@@ -44,13 +45,6 @@ from pathlib import Path
 # be force-included here.
 CJK_IDEOGRAPH_RE = re.compile(r"[一-鿿]")
 
-try:
-    import wordfreq
-except ImportError:
-    print("error: wordfreq not installed. Run: pip install wordfreq jieba", file=sys.stderr)
-    sys.exit(1)
-
-
 SCRIPT_DIR = Path(__file__).resolve().parent
 SOURCE_FILE = SCRIPT_DIR / "chars_3500_common.txt"
 OUTPUT_FILE = SCRIPT_DIR / "cn_common_chars.txt"
@@ -62,6 +56,11 @@ I18N_OUTPUT_FILE = SCRIPT_DIR / "cn_i18n_chars.txt"
 
 def rank_chars(chars) -> list[tuple[str, float]]:
     """Return [(char, zipf_score)] sorted by descending Zipf frequency."""
+    try:
+        import wordfreq
+    except ImportError:
+        print("error: wordfreq not installed. Run: pip install wordfreq jieba", file=sys.stderr)
+        sys.exit(1)
     ranked = [(ch, wordfreq.zipf_frequency(ch, "zh")) for ch in chars]
     ranked.sort(key=lambda pair: pair[1], reverse=True)
     return ranked
@@ -125,7 +124,10 @@ def main() -> None:
         )
         sys.exit(1)
 
-    ranked = rank_chars(pool_chars)
+    # Ranking cannot change the kept set when the entire pool is retained.
+    # This default path stays reproducible without downloading every language's
+    # wordfreq data solely to discard the ranking immediately afterwards.
+    ranked = [(ch, 0.0) for ch in sorted(pool_chars)] if args.top == len(pool_chars) else rank_chars(pool_chars)
     pool_kept = ranked[: args.top]
     pool_kept_chars = {c for c, _ in pool_kept}
     forced_additions = required - pool_kept_chars

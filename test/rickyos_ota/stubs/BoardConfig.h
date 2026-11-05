@@ -1,2 +1,4 @@
 #pragma once
+#if !FREEINK_DEVICE_WAVESHARE_EPAPER_397
 #define FREEINK_DEVICE_READPICO 1
+#endif

@@ -4,6 +4,8 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import re
+import runpy
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,6 +24,22 @@ class TrustPatchTests(unittest.TestCase):
         self.assertIn(patch.NEW_HOST, updated)
         self.assertNotIn(patch.OLD_TRUST, updated)
         self.assertLess(updated.index("wolfSSL_check_domain_name"), updated.index("wolfSSL_connect"))
+
+    def test_build_hook_patches_both_product_boards_only(self):
+        for target in ('rickyos_readpico', 'rickyos_waveshare_epaper_397', 'waveshare_epaper_397', 'default'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / 'freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp'
+                source.parent.mkdir(parents=True)
+                source.write_text(self.source)
+
+                class BuildEnv:
+                    def subst(self, value):
+                        return {'$PIOENV': target, '$PROJECT_DIR': directory}[value]
+
+                runpy.run_path(str(ROOT / 'scripts/patch_rickyos_tls.py'),
+                               init_globals={'Import': lambda _: None, 'env': BuildEnv()})
+                expected = patch.patch_text(self.source) if target.startswith('rickyos_') else self.source
+                self.assertEqual(source.read_text(), expected)
 
     def test_idempotent(self):
         updated = patch.patch_text(self.source)

@@ -31,6 +31,13 @@
 #include "apps/airpage/AirPageActivity.h"
 #endif
 #include "apps/calculator/CalculatorActivity.h"
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+#include "apps/music/MusicPlayerActivity.h"
+#if CROSSPOINT_CAP_NETEASE
+#include "apps/netease/NeteaseActivity.h"
+#endif
+#include "apps/xiaozhi/XiaozhiActivity.h"
+#endif
 #include "components/SubpageLayout.h"
 #ifdef ENABLE_CHINESE_VERSION
 #include "apps/weread/WeReadActivity.h"
@@ -782,6 +789,14 @@ void ActivityManager::goToChineseChess() { replaceActivityWith<ChineseChessMenuA
 
 void ActivityManager::goToCalculator() { replaceActivityWith<CalculatorActivity>(); }
 
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+void ActivityManager::goToMusicPlayer() { replaceActivityWith<MusicPlayerActivity>(); }
+#if CROSSPOINT_CAP_NETEASE
+void ActivityManager::goToNetease() { replaceActivityWith<NeteaseActivity>(); }
+#endif
+void ActivityManager::goToXiaozhi() { replaceActivityWith<XiaozhiActivity>(); }
+#endif
+
 #ifndef RICKYOS_PRODUCT
 void ActivityManager::goToAirPage() { replaceActivityWith<AirPageActivity>(); }
 #endif
@@ -798,6 +813,11 @@ void ActivityManager::openStandby() {
     LOG_ERR("ACT", "OOM: standby");
     return;
   }
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+  // Standby keeps the previous Activity on its stack. Stop foreground media
+  // before pushing it so a hidden page cannot keep recording or playing.
+  if (currentActivity) currentActivity->prepareForSleep();
+#endif
   pushActivity(std::move(standby));
 }
 

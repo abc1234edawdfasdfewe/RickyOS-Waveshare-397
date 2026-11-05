@@ -44,8 +44,8 @@ class RickyQuickWinsTest(unittest.TestCase):
             self.assertIn(f'&SETTINGS.{field}', page)
         # The side key is fixed: a short press is Standby, a hold is power-off (main.cpp).
         self.assertNotIn('&SETTINGS.shortPwrBtn', page)
-        # Profile is the card on top of Settings, not a second row in System.
-        self.assertNotIn('SettingInfo::Action(StrId::STR_RICKY_PROFILE', source)
+        # Touch keeps the Profile card; a physical-button device needs a focusable
+        # System row. Both production regrouping paths run in test_rickyos_button_profile.
 
     def test_global_gestures_follow_their_switches(self):
         settings = read('src/CrossPointSettings.cpp')

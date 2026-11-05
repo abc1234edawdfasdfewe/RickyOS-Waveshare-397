@@ -13,4 +13,9 @@ bool restart(uint8_t volume);
 void setVolume(uint8_t volume);
 void shutdown();
 
+// Media sessions acquire this gate before touching I2S0/codec/PMIC. Acquisition
+// drains and powers down feedback first; feedback stays silent until release.
+bool claimMediaSession();
+void releaseMediaSession();
+
 }  // namespace HalAudioOutput

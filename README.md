@@ -1,5 +1,35 @@
 # RickyOS
 
+> **Waveshare ESP32-S3-ePaper-3.97 私有适配分支**
+> 本分支基于 `chinoryunqin/RickyOS` 的 `main`（`ecfc977e6dd2fa93ef3a1f237ea0c0e48ad292ae`），
+> 保存已实机验证的 `1.1.16-dev` 源码。适配目标为 800×480 / 16 MiB Flash / 8 MiB PSRAM 的 Waveshare 3.97。
+
+本分支加入手动按键小智 AI 对话、本地 MP3、网易云扫码登录/歌单/播放、永久 `/music/` 曲库，以及独立网易云图标。
+已有完整音乐文件会复用；网易云音频先完整下载再播放。后台录音、唤醒词和边下载边播放不在当前功能中。
+
+```sh
+git clone --recurse-submodules https://github.com/abc1234edawdfasdfewe/RickyOS-Waveshare-397.git
+cd RickyOS-Waveshare-397
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install pioarduino==6.2.0
+python scripts/patch_pioarduino_cache.py --prepare-platform
+pio run -e rickyos_waveshare_epaper_397
+```
+
+构建产物为 `.pio/build/rickyos_waveshare_epaper_397/firmware.bin`。
+升级槽位需要根据设备分区和 OTA 状态决定；本仓库保存源码，不收录设备整机备份、登录态、原始日志或固件二进制。
+
+- [设备适配说明](docs/rickyos-waveshare-397.md)
+- [音频功能与边界](docs/rickyos-media.md)
+- [网易云与永久曲库](docs/rickyos-netease.md)
+- [验证记录与来源](docs/waveshare-397-validation.md)
+
+此为个人实验适配分支。继承的上游工作流暂未启用；正式 CI、跨设备兼容和发行审核分别处理。
+以下保留上游 RickyOS 的项目介绍；其中 Read Pico 固件与构建目标属于另一设备。
+
+---
+
 由 **Ricky AI Studio** 为 MindReset Read Pico（小纸 Pico）打造的阅读与生活工具固件。
 基于 [CrossMux](https://github.com/0x1abin/crossmux) 二次开发，保留上游历史、MIT
 许可证和各第三方组件的许可。本仓库是未公开发布的协作开发仓库，不是上游官方固件。
@@ -29,6 +59,11 @@
 最终镜像必须保留至少 512 KiB 的应用槽空间。当前开发包不可作为正式发行版发布。
 
 ## 协作快速开始
+
+Waveshare ESP32-S3-ePaper-3.97 本地实验适配使用独立目标
+`rickyos_waveshare_epaper_397`，见[构建、按键与验收说明](docs/rickyos-waveshare-397.md)。
+该目标没有正式发行或在线更新源，尚需实机验收。
+本地 `1.1.7-dev` 开发版新增「MP3 播放器」和「小智 AI」：见[音乐与官方小智设置](docs/rickyos-media.md)。
 
 ```sh
 git clone --recurse-submodules https://github.com/chinoryunqin/RickyOS.git

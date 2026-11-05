@@ -69,6 +69,7 @@ prebuilt `dio_opi` core continues to supply the TinyUSB CDC/MSC component graph.
   * `eego_a4`: eego A4 ESP32-S3 experimental development build
   * `murphy_m4`: Murphy M4 ESP32-S3 experimental development build
   * `waveshare_epaper_397`: Waveshare ePaper 3.97 ESP32-S3 experimental development build
+  * `rickyos_waveshare_epaper_397`: local experimental Waveshare RickyOS product port, with offline update checks; see [port guide](../rickyos-waveshare-397.md)
   * `simulator`: Native X4 desktop simulator supplied by the pinned simulator fork
   * `simulator_x3`: Native X3 desktop simulator
   * `simulator_eego_a4`: Native 768x552 eego A4 product simulator

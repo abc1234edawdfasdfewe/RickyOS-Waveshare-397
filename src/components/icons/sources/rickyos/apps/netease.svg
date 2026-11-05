@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" fill="none" stroke="#000" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Monochrome cloud-music badge: a curled note on a record, with wide ink-safe gaps. -->
+  <circle cx="28" cy="28" r="22" fill="#000" stroke="none"/>
+  <path d="M35 14 C30 11 25 15 27 19 L33 28 C39 36 32 44 24 41 C16 39 12 33 16 27 C20 21 29 23 31 28 C34 34 27 38 24 34 C22 32 23 29 26 28" stroke="#fff" stroke-width="4.2"/>
+</svg>

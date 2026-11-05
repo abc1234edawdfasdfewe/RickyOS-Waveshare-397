@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.19)
+project(XiaozhiHostTests LANGUAGES C CXX)
+enable_testing()
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_CXX_STANDARD 20)
+get_filename_component(ROOT "../.." ABSOLUTE)
+set(OPUS_ROOT "${ROOT}/lib/RickyOpus")
+file(GLOB OPUS_C CONFIGURE_DEPENDS "${OPUS_ROOT}/celt/*.c" "${OPUS_ROOT}/silk/*.c"
+  "${OPUS_ROOT}/silk/fixed/*.c" "${OPUS_ROOT}/src/*.c")
+add_library(xiaozhi_opus STATIC ${OPUS_C})
+target_include_directories(xiaozhi_opus PUBLIC "${OPUS_ROOT}/include" PRIVATE
+  "${OPUS_ROOT}" "${OPUS_ROOT}/celt" "${OPUS_ROOT}/silk" "${OPUS_ROOT}/silk/fixed")
+target_compile_definitions(xiaozhi_opus PRIVATE FIXED_POINT=1 DISABLE_FLOAT_API=1 OPUS_BUILD=1
+  NONTHREADSAFE_PSEUDOSTACK=1 HAVE_LRINTF=1 HAVE_LRINT=1 OPUS_INLINE=inline OPUS_EXPORT= PACKAGE_VERSION="1.5.2")
+add_executable(XiaozhiOpusTest OpusTest.cpp)
+target_compile_options(XiaozhiOpusTest PRIVATE -UNDEBUG)
+target_link_libraries(XiaozhiOpusTest PRIVATE xiaozhi_opus)
+add_test(NAME XiaozhiOpusTest COMMAND XiaozhiOpusTest)
+add_executable(XiaozhiProtocolTest ProtocolTest.cpp)
+target_compile_options(XiaozhiProtocolTest PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_include_directories(XiaozhiProtocolTest PRIVATE "${ROOT}/src")
+add_test(NAME XiaozhiProtocolTest COMMAND XiaozhiProtocolTest)

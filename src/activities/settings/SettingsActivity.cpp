@@ -323,7 +323,7 @@ void SettingsActivity::reorganizeRickySettings() {
   //   fit and filter, when Standby starts and when it powers off;
   // - every touch gesture is on the Gestures page, every key on the Keys page;
   // - Read Pico has no Confirm key for the long-press function, and plugins / SD
-  //   firmware update are not part of RickyOS (Profile is the card on top of Settings).
+  //   firmware update are not part of RickyOS (touch devices open Profile from the card).
   const auto elsewhere = [](const SettingInfo& setting) {
     const auto field = setting.valuePtr;
     if (field == &CrossPointSettings::sleepScreen || field == &CrossPointSettings::standbyOverlay ||
@@ -361,12 +361,18 @@ void SettingsActivity::reorganizeRickySettings() {
            setting.valuePtr == &CrossPointSettings::moveFinishedToReadFolder ||
            setting.valuePtr == &CrossPointSettings::showHiddenFiles || setting.action == SettingAction::ClearCache;
   });
-  // System: Gestures and Keys first, then what is left.
-  systemSettings.reserve(systemSettings.size() + controlsSettings.size() + 2);
+  // System: buttons also need a focusable Profile row because the card is touch-only.
+  // Reserve its single extra row in the existing Activity-owned list; no new container.
+  const bool profileInList = !BoardConfig::hasTouch();
+  systemSettings.reserve(systemSettings.size() + controlsSettings.size() + 2 + (profileInList ? 1 : 0));
   moveMatching(controlsSettings, systemSettings, [](const SettingInfo&) { return true; });
   systemSettings.insert(systemSettings.begin(), SettingInfo::Action(StrId::STR_RICKY_KEYS, SettingAction::RickyKeys));
   systemSettings.insert(systemSettings.begin(),
                         SettingInfo::Action(StrId::STR_RICKY_GESTURES, SettingAction::RickyGestures));
+  if (profileInList) {
+    systemSettings.insert(systemSettings.begin(),
+                          SettingInfo::Action(StrId::STR_RICKY_PROFILE, SettingAction::RickyProfile));
+  }
   for (auto& setting : displaySettings) {
     if (setting.valuePtr == &CrossPointSettings::sleepScreenCoverMode) {
       setting.nameId = StrId::STR_RICKY_COVER_FIT;

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PRODUCT_ENVIRONMENTS = ('env:rickyos_readpico', 'env:simulator_rickyos')
+PRODUCT_ENVIRONMENTS = ('env:rickyos_readpico', 'env:simulator_rickyos', 'env:rickyos_waveshare_epaper_397')
 UPSTREAM_SECTIONS = ('env:readpico', 'env:simulator_readpico', 'base', 'env:simulator')
 
 

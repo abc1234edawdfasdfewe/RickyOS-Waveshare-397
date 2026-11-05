@@ -35,7 +35,20 @@ int main() {
                              AppId::Buddy, AppId::PixelSwitch, AppId::Woodfish, AppId::AirPage};
   constexpr AppId tools[] = {AppId::Gomoku, AppId::Calculator,
                              AppId::FileTransfer, AppId::ReadingStats,
-                             AppId::Standby, AppId::OpdsBrowser};
+                             AppId::Standby, AppId::OpdsBrowser,
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+                             AppId::MusicPlayer, AppId::Xiaozhi,
+#if CROSSPOINT_CAP_NETEASE
+                             AppId::Netease,
+#endif
+#endif
+                             };
+  constexpr int mediaApps =
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+      2 + CROSSPOINT_CAP_NETEASE;
+#else
+      0;
+#endif
   for (auto id : tools) {
     bool found=false;
     for (auto entry : kAppEntries) found |= entry.id == id;
@@ -56,15 +69,15 @@ int main() {
   }
 #ifdef RICKYOS_PRODUCT
 #ifdef ENABLE_CHINESE_VERSION
-  static_assert(kAppCount == 7);
+  static_assert(kAppCount == 7 + mediaApps);
 #else
-  static_assert(kAppCount == 6);
+  static_assert(kAppCount == 6 + mediaApps);
 #endif
 #else
 #ifdef ENABLE_CHINESE_VERSION
-  static_assert(kAppCount == 17);
+  static_assert(kAppCount == 17 + mediaApps);
 #else
-  static_assert(kAppCount == 15);
+  static_assert(kAppCount == 15 + mediaApps);
 #endif
 #endif
   constexpr AppId expected[] = {AppId::FileTransfer, AppId::OpdsBrowser,
@@ -87,6 +100,12 @@ int main() {
     AppId::Minesweeper, AppId::Game2048, AppId::UglyAvatar, AppId::Buddy, AppId::PixelSwitch,
 #endif
     AppId::Calculator,
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+    AppId::MusicPlayer, AppId::Xiaozhi,
+#if CROSSPOINT_CAP_NETEASE
+                             AppId::Netease,
+#endif
+#endif
 #ifndef RICKYOS_PRODUCT
     AppId::Woodfish,
 #endif
@@ -94,7 +113,7 @@ int main() {
   static_assert(sizeof(expected) / sizeof(expected[0]) == kAppCount);
   for (int i=0; i<kAppCount; ++i) assert(kAppEntries[i].id == expected[i]);
   // Every persisted visibility combination still maps to the correct sparse IDs.
-  for (uint32_t mask=0; mask<(1u<<17); ++mask) {
+  for (uint32_t mask=0; mask<(1u<<19); ++mask) {
     int visible=0;
     for (int i=0;i<kAppCount;++i) {
       if (mask & appBit(kAppEntries[i].id)) continue;
@@ -105,7 +124,9 @@ int main() {
   }
   static_assert(static_cast<uint8_t>(AppId::Gomoku)==3);
   static_assert(static_cast<uint8_t>(AppId::Sokoban)==11);
-  static_assert(static_cast<uint8_t>(AppId::Count)==17);
+  static_assert(static_cast<uint8_t>(AppId::MusicPlayer)==17);
+  static_assert(static_cast<uint8_t>(AppId::Xiaozhi)==18);
+  static_assert(static_cast<uint8_t>(AppId::Count)==20);
 }
 '''
         program = program.replace('TITLES', ','.join(titles)).replace('ICONS', ','.join(icons))
@@ -114,12 +135,13 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='ricky-app-profile-') as directory:
             cpp = Path(directory) / 'catalog.cpp'
             cpp.write_text(program)
-            for product in (False, True):
-                for chinese in (False, True):
-                    with self.subTest(product=product, chinese=chinese):
-                        binary = Path(directory) / f'catalog-{product}-{chinese}'
-                        flags = (['-DRICKYOS_PRODUCT=1'] if product else [])
+            for product, chinese, media in ((p, c, m) for p in (False, True)
+                                           for c in (False, True) for m in (False, True)):
+                    with self.subTest(product=product, chinese=chinese, media=media):
+                        binary = Path(directory) / f'catalog-{product}-{chinese}-{media}'
+                        flags = ['-DCROSSPOINT_CAP_NETEASE='+('1' if media else '0')] + (['-DRICKYOS_PRODUCT=1'] if product else [])
                         flags += ['-DENABLE_CHINESE_VERSION=1'] if chinese else []
+                        flags += ['-DCROSSPOINT_CAP_MEDIA_AUDIO=1'] if media else []
                         subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', '-Werror',
                                         '-I' + str(ROOT / 'src'), *flags, str(cpp), '-o', str(binary)], check=True)
                         subprocess.run([str(binary)], check=True)
@@ -131,7 +153,7 @@ int main() {
         for directory in DIRECTORIES:
             self.assertIn(f'-<activities/apps/{directory}/>', excludes)
         self.assertNotIn('gomoku', excludes)
-        for environment in ('env:rickyos_readpico', 'env:simulator_rickyos'):
+        for environment in ('env:rickyos_readpico', 'env:simulator_rickyos', 'env:rickyos_waveshare_epaper_397'):
             self.assertIn('${rickyos_app_profile.build_src_filter}', config[environment]['build_src_filter'])
             self.assertIn('-DRICKYOS_PRODUCT=1', config[environment]['build_flags'])
         self.assertIn('${env:simulator.build_src_filter}', config['env:simulator_rickyos']['build_src_filter'])

@@ -6,11 +6,17 @@
 #include <cstdint>
 
 #include "components/themes/BaseTheme.h"
+#if CROSSPOINT_CAP_NETEASE
+#include "rickyAppIcons.h"
+#endif
 
 namespace InxAppIcons {
 inline constexpr int size = 32;
 inline constexpr int bytes = size * size / 8;
 using Icon = std::array<uint8_t, bytes>;
+#if CROSSPOINT_CAP_NETEASE
+static_assert(sizeof(ricky_app_netease_32) == bytes);
+#endif
 
 // Thumbnail of WoodfishAssets::kIdleArt: Lanczos fit to 32x32, centered, threshold 192.
 // Canonical orientation used by the INX icon grid; zero bits are ink.
@@ -319,6 +325,10 @@ constexpr const uint8_t* get(const UIIcon icon) {
       return AirPage.data();
     case UIIcon::Calculator:
       return Calculator.data();
+#if CROSSPOINT_CAP_NETEASE
+    case UIIcon::Netease:
+      return ricky_app_netease_32;
+#endif
     default:
       return nullptr;
   }

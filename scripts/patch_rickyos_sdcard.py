@@ -41,7 +41,7 @@ def apply(project_dir):
 
 if 'Import' in globals():
     Import('env')
-    if env.subst('$PIOENV') == 'rickyos_readpico':
+    if env.subst('$PIOENV') in ('rickyos_readpico', 'rickyos_waveshare_epaper_397'):
         apply(env.subst('$PROJECT_DIR'))
 elif __name__ == '__main__':
     apply(Path(__file__).resolve().parents[1])

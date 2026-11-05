@@ -4,6 +4,20 @@
 CrossMux Stable / Nightly 逻辑不变。设备设置入口为「RickyOS 更新」，只使用
 自己的正式频道，不显示 Nightly 开关，也不读取旧设置中的 Nightly 标记。
 
+## Waveshare ePaper 3.97 本地适配
+
+`RICKYOS_PRODUCT` 与 `FREEINK_DEVICE_WAVESHARE_EPAPER_397` 同时启用时，
+当前没有经过验收的独立发行目录，在线更新保持关闭。点击「检查更新」直接
+显示「暂无可用更新」，不连接 Wi-Fi、不校时，也不访问 Read Pico 的
+`ota.json`。底层 `OtaUpdater` 对 Stable/Nightly 请求同样返回 `NO_UPDATE`，
+不会生成可安装 offer 或启动应用槽写入。
+
+后续手动更新必须选择本地构建的 Waveshare 专用镜像；其 board tag 是
+`waveshare_epaper_397`，原有机型检查保持有效，带 `readpico` tag 的镜像会被
+拒绝。此限制仅作用于 RickyOS 的 Waveshare 产品环境；Read Pico 产品与
+普通 CrossMux Waveshare 的在线更新逻辑不变。启用该适配的在线更新前，
+必须先建立独立的清单端点并完成该设备的镜像、TLS、写入和重启验收。
+
 ## 单一发行来源
 
 设备读取 <https://chinoryunqin.github.io/RickyOS-site/ota.json>。

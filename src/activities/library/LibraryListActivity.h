@@ -45,7 +45,7 @@ class LibraryListActivity final : public UiTabListActivity {
   void selectMainTabContentEdge(MainTabContentEdge edge) override {
     activeNav().requestSelection(MainTabs::contentEdgeIndex(edge, listCount()) + 1);
   }
-  bool mainTabBackReturnsToTabs() const override { return query.empty(); }
+  bool mainTabBackReturnsToTabs() const override { return query.empty() && !optionPopup.isActive(); }
 #endif
 
  protected:
@@ -216,6 +216,8 @@ class LibraryListActivity final : public UiTabListActivity {
   std::array<std::array<char, 56>, SHELF_CAPACITY> shelfDetails{};
   std::array<freeink::ui::CoverGridItem, SHELF_CAPACITY> shelfItems{};
   freeink::ui::CoverGridProps shelfGrid{};
+  void applyRickyShelfSort(int choice);
+  void showRickyShelfControls();
   void buildRickyShelf(UiScreen& screen);
   bool entryPath(int entry, std::string& path);
 #endif

@@ -63,6 +63,13 @@ constexpr AppEntry kAppEntries[] = {
     {AppId::PixelSwitch, StrId::STR_PIXEL_SWITCH_TITLE, UIIcon::PixelSwitch, &ActivityManager::goToPixelSwitch},
 #endif
     {AppId::Calculator, StrId::STR_CALCULATOR_TITLE, UIIcon::Calculator, &ActivityManager::goToCalculator},
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+    {AppId::MusicPlayer, StrId::STR_MUSIC_PLAYER, UIIcon::Music, &ActivityManager::goToMusicPlayer},
+    {AppId::Xiaozhi, StrId::STR_XIAOZHI_TITLE, UIIcon::Xiaozhi, &ActivityManager::goToXiaozhi},
+#if CROSSPOINT_CAP_NETEASE
+    {AppId::Netease, StrId::STR_NET_TITLE, UIIcon::Netease, &ActivityManager::goToNetease},
+#endif
+#endif
 #ifndef RICKYOS_PRODUCT
     {AppId::Woodfish, StrId::STR_WOODFISH_TITLE, UIIcon::Woodfish, &ActivityManager::goToWoodfish},
 #endif
@@ -146,6 +153,10 @@ const uint8_t* rickyAppIcon(const UIIcon icon) {
       return ricky_app_calculator_56;
     case UIIcon::Standby:
       return ricky_app_standby_56;
+#if CROSSPOINT_CAP_NETEASE
+    case UIIcon::Netease:
+      return ricky_app_netease_56;
+#endif
     default:
       return nullptr;
   }
@@ -177,6 +188,36 @@ void drawRickyAppIcon(const GfxRenderer& renderer, const uint8_t* icon, const in
     }
   }
 }
+
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+void drawMediaTile(const GfxRenderer& renderer, UIIcon icon, int x, int y, bool selected) {
+  if (selected)
+    renderer.fillRoundedRect(x, y, kAppTileSize, kAppTileSize, kAppTileRadius, Color::Black);
+  else
+    renderer.drawRoundedRect(x, y, kAppTileSize, kAppTileSize, kAppTileStroke, kAppTileRadius, true);
+  const bool ink = !selected;
+  const Color fill = selected ? Color::White : Color::Black;
+  switch (icon) {
+    case UIIcon::Music:
+      renderer.drawLine(x + 45, y + 34, x + 45, y + 77, 4, ink);
+      renderer.drawLine(x + 77, y + 28, x + 77, y + 69, 4, ink);
+      renderer.drawLine(x + 45, y + 34, x + 77, y + 28, 5, ink);
+      renderer.fillRoundedRect(x + 29, y + 70, 18, 13, 6, fill);
+      renderer.fillRoundedRect(x + 61, y + 62, 18, 13, 6, fill);
+      break;
+    case UIIcon::Xiaozhi:
+      renderer.drawRoundedRect(x + 45, y + 27, 24, 43, 3, 12, ink);
+      renderer.drawRoundedRect(x + 35, y + 46, 44, 35, 3, 15, ink);
+      renderer.fillRect(x + 34, y + 43, 12, 13, ink);
+      renderer.fillRect(x + 69, y + 43, 12, 13, ink);
+      renderer.drawLine(x + 57, y + 81, x + 57, y + 91, 3, ink);
+      renderer.drawLine(x + 44, y + 91, x + 70, y + 91, 3, ink);
+      break;
+    default:
+      break;
+  }
+}
+#endif
 }  // namespace
 #endif
 
@@ -316,6 +357,15 @@ void AppsMenuActivity::drawIconGrid(const Rect& rect, const int visibleCount, co
         renderer.truncatedText(UI_10_FONT_ID, I18N.get(kAppEntries[appIndex].titleId), std::max(1, cell.width - 8));
     const int labelX = cell.x + (cell.width - renderer.getTextWidth(UI_10_FONT_ID, label.c_str())) / 2;
 #ifdef RICKYOS_PRODUCT
+#if CROSSPOINT_CAP_MEDIA_AUDIO
+    if (kAppEntries[appIndex].icon == UIIcon::Music || kAppEntries[appIndex].icon == UIIcon::Xiaozhi) {
+      const int blockTop = cell.y + std::max(8, (cell.height - kAppTileSize - 12 - lineHeight) / 2);
+      drawMediaTile(renderer, kAppEntries[appIndex].icon, cell.x + (cell.width - kAppTileSize) / 2, blockTop,
+                    isSelected);
+      renderer.drawText(UI_10_FONT_ID, labelX, blockTop + kAppTileSize + 12, label.c_str(), true);
+      continue;
+    }
+#endif
     if (const uint8_t* icon = rickyAppIcon(kAppEntries[appIndex].icon)) {
       // Lay out the capsule's height so a selected tile never crowds its label.
       constexpr int labelGap = 12;

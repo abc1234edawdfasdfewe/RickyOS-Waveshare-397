@@ -37,10 +37,30 @@ class SettingsTranslationsTest(unittest.TestCase):
             header = (ROOT / "lib/EpdFont/builtinFonts" / name).read_text()
             intervals = re.search(r"Intervals\[\] = \{(.*?)\n\};", header, re.S).group(1)
             codepoints = set()
+            glyph_index = {}
+            for first, last, offset in re.findall(
+                    r"\{\s*(0x[0-9A-F]+),\s*(0x[0-9A-F]+),\s*(0x[0-9A-F]+)", intervals):
+                start, end, index = int(first, 16), int(last, 16), int(offset, 16)
+                glyph_index.update((codepoint, index + codepoint - start) for codepoint in range(start, end + 1))
             for first, last in re.findall(r"\{\s*(0x[0-9A-F]+),\s*(0x[0-9A-F]+),", intervals):
                 codepoints.update(range(int(first, 16), int(last, 16) + 1))
             missing = {ord(char) for char in (common if size <= 12 else required)} - codepoints
             self.assertFalse(missing, (size, "".join(map(chr, sorted(missing)))))
+            # An interval alone cannot prove that the generated glyph has ink.
+            # Verify the actual per-size metrics and raw 2-bit bitmap too.
+            font = (ROOT / "lib/EpdFont/builtinFonts" / f"notosans_cjk_{size}.h").read_text()
+            records = re.search(r"Glyphs\[\] = \{(.*?)\n\};", font, re.S).group(1)
+            glyphs = [tuple(map(int, re.findall(r"-?\d+", record)))
+                      for record in re.findall(r"\{([^{}]+)\}", records)]
+            bitmaps = re.search(r"Bitmaps\[\d+\] = \{(.*?)\n\};", font, re.S).group(1)
+            pixels = bytes(int(value, 16) for value in re.findall(r"0x([0-9A-Fa-f]{2})", bitmaps))
+            for char in common if size <= 12 else required:
+                glyph = glyphs[glyph_index[ord(char)]]
+                width, height, _, _, _, length, offset = glyph
+                self.assertTrue(width > 0 and height > 0 and length > 0, (size, char, "empty metrics"))
+                bitmap = pixels[offset:offset + length]
+                self.assertEqual(len(bitmap), length, (size, char, "bitmap out of bounds"))
+                self.assertTrue(any(bitmap), (size, char, "blank bitmap"))
 
 
 if __name__ == "__main__":

@@ -2632,7 +2632,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   auto* fcm = renderer.getFontCacheManager();
   const bool pageHasImages = page->hasImages();
-#ifdef RICKYOS_PRODUCT
+#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
   // JPEGs on a 16-level page decode straight into the native frame, so the dithered
   // .pxc cache this predecode builds would be thrown away (it doubled the decode time).
   const bool nativeGrayImages = pageHasImages && nativeGray16Page(*page);

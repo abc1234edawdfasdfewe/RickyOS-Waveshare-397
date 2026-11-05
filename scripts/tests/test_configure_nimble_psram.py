@@ -19,7 +19,13 @@ class NimblePsramMiddlewareTest(unittest.TestCase):
                     with self.subTest(target=name):
                         self.assertIn(f"${{{hardware}.build_flags}}", config[name]["build_flags"])
                         self.assertNotIn("lib_deps", config[name])
-                        self.assertNotIn("extra_scripts", config[name])
+                        if name == "env:rickyos_waveshare_epaper_397":
+                            self.assertEqual(config[name]["extra_scripts"].split(),
+                                             [f"${{{hardware}.extra_scripts}}",
+                                              "pre:scripts/patch_rickyos_tls.py",
+                                              "pre:scripts/patch_rickyos_sdcard.py"])
+                        else:
+                            self.assertNotIn("extra_scripts", config[name])
         self.assertEqual(
             config["sticky_hardware"]["custom_sdkconfig"].split(),
             ["${firmware_tuned.custom_sdkconfig}", "${s3_ble_controller.custom_sdkconfig}"],

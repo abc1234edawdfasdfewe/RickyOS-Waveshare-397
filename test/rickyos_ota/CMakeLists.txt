@@ -24,6 +24,25 @@ target_link_libraries(RickyOtaTest PRIVATE OpenSSL::Crypto)
 target_compile_options(RickyOtaTest PRIVATE -UNDEBUG)
 add_test(NAME RickyOtaTest COMMAND RickyOtaTest)
 
+# Compile the production updater/tag for the local Waveshare product too:
+# checking must remain offline and must never accept Read Pico's release feed.
+add_executable(RickyWaveshareOtaTest
+  RickyOtaTest.cpp
+  ${REPO_ROOT}/src/network/OtaUpdater.cpp
+  ${REPO_ROOT}/src/network/FirmwareBoardTag.cpp
+)
+target_include_directories(RickyWaveshareOtaTest PRIVATE
+  stubs
+  ${REPO_ROOT}
+  ${REPO_ROOT}/lib/JsonParser
+  ${REPO_ROOT}/freeink-sdk/libs/network/JsonSax/include
+)
+target_compile_definitions(RickyWaveshareOtaTest PRIVATE
+  RICKYOS_PRODUCT=1 FREEINK_DEVICE_WAVESHARE_EPAPER_397=1 CROSSPOINT_VERSION="1.1.0-dev")
+target_link_libraries(RickyWaveshareOtaTest PRIVATE OpenSSL::Crypto)
+target_compile_options(RickyWaveshareOtaTest PRIVATE -UNDEBUG)
+add_test(NAME RickyWaveshareOtaTest COMMAND RickyWaveshareOtaTest)
+
 add_executable(HttpDownloaderTrustTest
   HttpDownloaderTrustTest.cpp
   ${REPO_ROOT}/src/network/HttpDownloader.cpp

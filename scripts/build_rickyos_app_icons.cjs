@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
 const sourceDir = path.join(root, 'src/components/icons/sources/rickyos/apps');
 const SIZE = 56;
 const THRESHOLD = 110;
-const names = ['transfer', 'opds', 'weread', 'stats', 'gomoku', 'calculator', 'standby'];
+const names = ['transfer', 'opds', 'weread', 'stats', 'gomoku', 'calculator', 'standby', 'netease'];
 
 let output = path.join(root, 'src/components/icons/rickyAppIcons.h');
 const args = process.argv.slice(2);
@@ -30,6 +30,7 @@ async function main() {
     `// ${SIZE} x ${SIZE}, MSB-first, 1 = transparent/white, 0 = ink. Upright; no runtime resampling.`, '',
     `inline constexpr int kRickyAppIconSize = ${SIZE};`, ''];
   for (const name of names) {
+    for (const SIZE of (name === 'netease' ? [56, 32] : [56])) {
     const svg = fs.readFileSync(path.join(sourceDir, name + '.svg')).toString()
       .replace('<svg ', `<svg width="${SIZE}" height="${SIZE}" `);
     const { data, info } = await sharp(Buffer.from(svg)).flatten({ background: '#fff' })
@@ -47,6 +48,7 @@ async function main() {
         .map(byte => '0x' + byte.toString(16).padStart(2, '0').toUpperCase()).join(', ') + ',');
     }
     lines.push('};', '');
+    }
   }
   fs.writeFileSync(output, lines.join('\n'));
   console.log(`Generated ${output}: ${names.length} icons.`);

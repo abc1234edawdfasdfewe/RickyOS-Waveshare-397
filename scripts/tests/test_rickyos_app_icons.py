@@ -55,7 +55,14 @@ class RickyAppIconTest(unittest.TestCase):
         product = '\n'.join(kept)
         icons = set(re.findall(r'UIIcon::(\w+)', product))
         routing = source.split('const uint8_t* rickyAppIcon(', 1)[1].split('\n}\n', 1)[0]
-        self.assertEqual(icons, set(re.findall(r'case UIIcon::(\w+):', routing)))
+        # Media uses small vector primitives rather than another generated bitmap.
+        vector = source.split('void drawMediaTile(', 1)[1].split('\n}\n', 1)[0]
+        vector_icons = set(re.findall(r'case UIIcon::(\w+):', vector))
+        self.assertEqual(vector_icons, {'Music', 'Xiaozhi'})
+        self.assertEqual(icons, set(re.findall(r'case UIIcon::(\w+):', routing)) | vector_icons)
+        grid = source.split('void AppsMenuActivity::drawIconGrid(', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('drawMediaTile(renderer, kAppEntries[appIndex].icon', grid)
+        self.assertIn('renderer.fillRoundedRect(x, y, kAppTileSize, kAppTileSize, kAppTileRadius, Color::Black)', vector)
         draw = source.split('void drawRickyAppIcon(', 1)[1].split('\n}\n', 1)[0]
         # Every app sits on a rounded-square tile; the selected one is filled with the
         # icon knocked out (B/W pass), or its anti-aliased twin on a 16-level frame.

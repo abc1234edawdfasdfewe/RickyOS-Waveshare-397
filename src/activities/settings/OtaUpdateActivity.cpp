@@ -184,7 +184,17 @@ void OtaUpdateActivity::onEnter() {
 void OtaUpdateActivity::activateReadyRow() {
   switch (static_cast<ReadyRow>(selectedReadyRow)) {
     case CHECK_UPDATES_ROW:
+#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_WAVESHARE_EPAPER_397
+      // No release catalog exists for this local port. Stay offline, including
+      // Wi-Fi selection and time sync, until this board has an approved feed.
+      {
+        RenderLock lock(*this);
+        state = State::NoUpdate;
+      }
+      requestUpdate();
+#else
       beginWifiSelection();
+#endif
       break;
 #ifndef RICKYOS_PRODUCT
     case NIGHTLY_ROW:

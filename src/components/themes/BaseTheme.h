@@ -182,7 +182,10 @@ enum UIIcon {
   Calculator,
   Woodfish,
   Usb,
-  Blocks
+  Blocks,
+  Music,
+  Xiaozhi,
+  Netease
 };
 
 // Default theme implementation (Classic Theme)
