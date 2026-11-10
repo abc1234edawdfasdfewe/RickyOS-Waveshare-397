@@ -2,7 +2,7 @@
 
 > **Waveshare ESP32-S3-ePaper-3.97 私有适配分支**
 > 本分支基于 `chinoryunqin/RickyOS` 的 `main`（`ecfc977e6dd2fa93ef3a1f237ea0c0e48ad292ae`），
-> 保存已实机验证的 `1.1.16-dev` 源码。适配目标为 800×480 / 16 MiB Flash / 8 MiB PSRAM 的 Waveshare 3.97。
+> `1.1.18-dev` 提供小智绑定指引、按住说话及已保存 Wi-Fi 自动重连。适配目标为 800×480 / 16 MiB Flash / 8 MiB PSRAM 的 Waveshare 3.97。
 
 本分支加入手动按键小智 AI 对话、本地 MP3、网易云扫码登录/歌单/播放、永久 `/music/` 曲库，以及独立网易云图标。
 已有完整音乐文件会复用；网易云音频先完整下载再播放。后台录音、唤醒词和边下载边播放不在当前功能中。

@@ -12,20 +12,25 @@
 #include <cstring>
 
 #include "NetworkStartup.h"
+#include "WifiCredentialStore.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 namespace {
 constexpr uint32_t kUiIntervalMs = 800;
+constexpr uint32_t kTalkHoldMs = 350;
 constexpr uint32_t kWorkerStackBytes = 32768;
 struct VoiceIo {
   HalAudioSession* audio;
   std::atomic<bool>* cancelled;
+  const std::atomic<bool>* talkHeld;
   bool* inputEnabled;
 };
 
 bool cancelled(void* context) { return static_cast<VoiceIo*>(context)->cancelled->load(); }
+
+bool stillHeld(void* context) { return static_cast<VoiceIo*>(context)->talkHeld->load(); }
 
 bool playSpeech(const int16_t* pcm, size_t samples, void* context) {
   auto& io = *static_cast<VoiceIo*>(context);
@@ -47,6 +52,14 @@ void XiaozhiActivity::onEnter() {
   Activity::onEnter();
   done_ = xSemaphoreCreateBinaryStatic(&doneStorage_);
   waitForConfirmRelease_ = mappedInput.isPressed(MappedInputManager::Button::Confirm);
+  bool reconnect = WiFi.status() == WL_CONNECTED;
+  if (!reconnect) {
+    RenderLock lock(*this);
+    WIFI_STORE.loadFromFile();
+    const auto lastSsid = WIFI_STORE.getLastConnectedSsid();
+    reconnect = !lastSsid.empty() && WIFI_STORE.hasSavedCredential(lastSsid);
+  }
+  if (reconnect) connectWifi();
   requestUpdate();
 }
 
@@ -80,19 +93,21 @@ void XiaozhiActivity::connectWifi() {
   ownsWifi_ = true;
   halClock.setAutoSyncEnabled(false);
   waitingWifi_ = true;
-  if (!startActivityForResultWith<WifiSelectionActivity>([this](const ActivityResult& result) {
-        waitingWifi_ = false;
-        waitForConfirmRelease_ = mappedInput.isPressed(MappedInputManager::Button::Confirm);
-        if (result.isCancelled || WiFi.status() != WL_CONNECTED) {
-          xiaozhi::Snapshot failed;
-          failed.state = xiaozhi::State::Error;
-          failed.error = xiaozhi::Error::Network;
-          publish(failed, Failure::Wifi);
-          return;
-        }
-        NetworkStartup::prepare(renderer);
-        startWorker();
-      })) {
+  if (!startActivityForResultWith<WifiSelectionActivity>(
+          [this](const ActivityResult& result) {
+            waitingWifi_ = false;
+            waitForConfirmRelease_ = mappedInput.isPressed(MappedInputManager::Button::Confirm);
+            if (result.isCancelled || WiFi.status() != WL_CONNECTED) {
+              xiaozhi::Snapshot failed;
+              failed.state = xiaozhi::State::Error;
+              failed.error = xiaozhi::Error::Network;
+              publish(failed, Failure::Wifi);
+              return;
+            }
+            NetworkStartup::prepare(renderer);
+            startWorker();
+          },
+          WifiSelectionActivity::AutoConnect::LastSaved)) {
     waitingWifi_ = false;
     xiaozhi::Snapshot failed;
     failed.state = xiaozhi::State::Error;
@@ -108,6 +123,7 @@ void XiaozhiActivity::startWorker() {
   xSemaphoreTake(done_, 0);
   cancelled_.store(false);
   command_.store(Command::None);
+  talkHeld_.store(false);
   halClock.setAutoSyncEnabled(false);
   xiaozhi::Snapshot connecting;
   connecting.state = xiaozhi::State::Connecting;
@@ -152,17 +168,19 @@ void XiaozhiActivity::worker() {
     return;
   }
   bool inputEnabled = false;
-  VoiceIo io{&audio, &cancelled_, &inputEnabled};
+  VoiceIo io{&audio, &cancelled_, &talkHeld_, &inputEnabled};
   xiaozhi::Client client;
   client.begin(&playSpeech, &cancelled, &io);
   publish(client.snapshot());
   int16_t input[xiaozhi::Client::INPUT_SAMPLES];
   size_t used = 0;
+  bool wasHeld = false;
   uint32_t encodedFrames = 0;
   uint8_t lastVolume = volume_.load();
   while (!cancelled_) {
     const Command command = command_.exchange(Command::None);
     state = client.snapshot();
+    const bool held = talkHeld_.load();
     if (command == Command::Retry) {
       auto connecting = state;
       connecting.state = xiaozhi::State::Connecting;
@@ -174,20 +192,20 @@ void XiaozhiActivity::worker() {
         client.close();
         client.begin(&playSpeech, &cancelled, &io);
       }
-    } else if (command == Command::Start) {
-      used = 0;
-      client.startListening();
-    } else if (command == Command::Stop) {
-      used = 0;
-      client.stopListening();
+    } else if (held && !wasHeld && state.state == xiaozhi::State::Ready) {
+      auto connecting = state;
+      connecting.state = xiaozhi::State::Connecting;
+      publish(connecting);
+      client.startListening(&stillHeld);
     }
+    wasHeld = held;
     state = client.snapshot();
-    if (state.state == xiaozhi::State::Ready || state.state == xiaozhi::State::Listening ||
-        state.state == xiaozhi::State::Speaking) {
+    if (state.state == xiaozhi::State::Ready || state.state == xiaozhi::State::Waiting ||
+        state.state == xiaozhi::State::Speaking || (state.state == xiaozhi::State::Listening && talkHeld_.load())) {
       client.poll();
       state = client.snapshot();
     }
-    const bool wantsInput = state.state == xiaozhi::State::Listening;
+    const bool wantsInput = state.state == xiaozhi::State::Listening && talkHeld_.load();
     if (wantsInput != inputEnabled) {
       if (!audio.setInputEnabled(wantsInput)) {
         state.state = xiaozhi::State::Error;
@@ -195,9 +213,19 @@ void XiaozhiActivity::worker() {
         break;
       }
       inputEnabled = wantsInput;
-      used = 0;
       // Discard codec startup residue once; ADC/DMA were off before this turn.
-      if (inputEnabled) audio.read(input, xiaozhi::Client::INPUT_SAMPLES, 80);
+      if (inputEnabled) {
+        used = 0;
+        audio.read(input, xiaozhi::Client::INPUT_SAMPLES, 80);
+      }
+    }
+    if (!wantsInput && state.state == xiaozhi::State::Listening) {
+      // Preserve the end of the utterance. Opus still needs a full 60 ms frame.
+      if (used) {
+        std::fill(input + used, input + xiaozhi::Client::INPUT_SAMPLES, int16_t{0});
+        client.sendPcm(input, xiaozhi::Client::INPUT_SAMPLES);
+      }
+      client.stopListening();
     }
     if (wantsInput) {
       used += audio.read(input + used, xiaozhi::Client::INPUT_SAMPLES - used, 20);
@@ -229,6 +257,7 @@ void XiaozhiActivity::worker() {
 
 void XiaozhiActivity::stopWorker() {
   cancelled_.store(true);
+  talkHeld_.store(false);
   if (task_) {
     // Worker does not acquire RenderLock; its bounded I/O observes cancellation.
     // Join before destroying the client, PCM context, semaphore or Activity.
@@ -260,7 +289,8 @@ void XiaozhiActivity::onExit() {
 
 bool XiaozhiActivity::preventAutoSleep() {
   const auto state = displayed_.remote.state;
-  return state == xiaozhi::State::Connecting || state == xiaozhi::State::Listening || state == xiaozhi::State::Speaking;
+  return talkHeld_.load() || state == xiaozhi::State::Connecting || state == xiaozhi::State::Listening ||
+         state == xiaozhi::State::Waiting || state == xiaozhi::State::Speaking;
 }
 
 void XiaozhiActivity::loop() {
@@ -268,24 +298,33 @@ void XiaozhiActivity::loop() {
     activityManager.goToApps();
     return;
   }
-  if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Down)) {
-    const int change = mappedInput.wasPressed(MappedInputManager::Button::Up) ? 5 : -5;
-    volume_.store(static_cast<uint8_t>(std::clamp(static_cast<int>(volume_.load()) + change, 0, 100)));
-    requestUpdate();
-    return;
-  }
+  using Button = MappedInputManager::Button;
+  const bool confirmHeld = mappedInput.isPressed(Button::Confirm);
+  const auto state = snapshot().remote.state;
   if (waitForConfirmRelease_) {
-    if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) waitForConfirmRelease_ = false;
-  } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    const auto state = snapshot().remote.state;
+    if (!confirmHeld) waitForConfirmRelease_ = false;
+  } else if (talkHeld_.load()) {
+    // wasLongPressed consumes the normal release edge. Use the actual held
+    // state to stop, even while the network worker is opening the channel.
+    if (!confirmHeld) talkHeld_.store(false);
+  } else if (running_ && state == xiaozhi::State::Ready && mappedInput.wasLongPressed(Button::Confirm, kTalkHoldMs)) {
+    talkHeld_.store(true);
+  } else if (mappedInput.wasReleased(Button::Confirm)) {
     if (!running_) {
       connectWifi();
-    } else if (state != xiaozhi::State::Connecting) {
-      command_.store(state == xiaozhi::State::Listening                                    ? Command::Stop
-                     : state == xiaozhi::State::Ready || state == xiaozhi::State::Speaking ? Command::Start
-                                                                                           : Command::Retry);
+    } else if (state == xiaozhi::State::ActivationRequired || state == xiaozhi::State::Error) {
+      if (WiFi.status() != WL_CONNECTED) {
+        stopWorker();
+        connectWifi();
+      } else {
+        command_.store(Command::Retry);
+      }
     }
+  }
+  if (mappedInput.wasPressed(Button::Up) || mappedInput.wasPressed(Button::Down)) {
+    const int change = mappedInput.wasPressed(Button::Up) ? 5 : -5;
+    volume_.store(static_cast<uint8_t>(std::clamp(static_cast<int>(volume_.load()) + change, 0, 100)));
+    requestUpdate();
   }
   const Published next = snapshot();
   const uint32_t now = millis();
@@ -314,6 +353,8 @@ const char* XiaozhiActivity::statusText() const {
         return tr(STR_XIAOZHI_PROTOCOL_ERROR);
       case xiaozhi::Error::Codec:
         return tr(STR_XIAOZHI_CODEC_ERROR);
+      case xiaozhi::Error::ReplyTimeout:
+        return tr(STR_XIAOZHI_REPLY_TIMEOUT);
       case xiaozhi::Error::Timeout:
         return tr(STR_XIAOZHI_TIMEOUT);
       default:
@@ -329,6 +370,8 @@ const char* XiaozhiActivity::statusText() const {
       return tr(STR_XIAOZHI_READY);
     case xiaozhi::State::Listening:
       return tr(STR_XIAOZHI_LISTENING);
+    case xiaozhi::State::Waiting:
+      return tr(STR_XIAOZHI_WAITING);
     case xiaozhi::State::Speaking:
       return tr(STR_XIAOZHI_SPEAKING);
     default:
@@ -349,13 +392,18 @@ void XiaozhiActivity::render(RenderLock&&) {
   const int top = status.y + status.height + pad;
   const int available = std::max(1, body.y + body.height - top - line * 3 - pad * 3);
   const Rect detail{body.x + pad, top, status.width, available};
-  if (displayed_.remote.state == xiaozhi::State::ActivationRequired) {
+  const auto state = displayed_.remote.state;
+  if (state == xiaozhi::State::ActivationRequired && displayed_.remote.activationCode[0]) {
     renderer.drawCenteredText(UI_10_FONT_ID, detail.y, tr(STR_XIAOZHI_CODE));
     renderer.drawCenteredText(UI_12_FONT_ID, detail.y + line * 2, displayed_.remote.activationCode, true,
                               EpdFontFamily::BOLD);
     UITheme::drawCenteredWrappedText(
         renderer, Rect{detail.x, detail.y + line * 4, detail.width, std::max(1, detail.height - line * 4)},
         UI_10_FONT_ID, tr(STR_XIAOZHI_BIND_NOTE), 5);
+  } else if (state == xiaozhi::State::ActivationRequired) {
+    UITheme::drawCenteredWrappedText(renderer, detail, UI_10_FONT_ID, tr(STR_XIAOZHI_BIND_PENDING), 6);
+  } else if (state == xiaozhi::State::Idle) {
+    UITheme::drawCenteredWrappedText(renderer, detail, UI_10_FONT_ID, tr(STR_XIAOZHI_SETUP_NOTE), 6);
   } else if (displayed_.remote.text[0]) {
     UITheme::drawCenteredWrappedText(renderer, detail, UI_10_FONT_ID, displayed_.remote.text, 8);
   } else {
@@ -364,12 +412,26 @@ void XiaozhiActivity::render(RenderLock&&) {
   char volume[48];
   snprintf(volume, sizeof(volume), "%s: %u%%", tr(STR_MUSIC_VOLUME), static_cast<unsigned>(volume_.load()));
   renderer.drawCenteredText(UI_10_FONT_ID, body.y + body.height - line * 2 - pad, volume);
-  const auto state = displayed_.remote.state;
-  const char* action = state == xiaozhi::State::Listening                                    ? tr(STR_XIAOZHI_END_TALK)
-                       : state == xiaozhi::State::Ready || state == xiaozhi::State::Speaking ? tr(STR_XIAOZHI_TALK)
-                       : state == xiaozhi::State::Idle                                       ? tr(STR_XIAOZHI_CONNECT)
-                       : state == xiaozhi::State::Connecting                                 ? ""
-                                                                                             : tr(STR_XIAOZHI_RETRY);
+  const char* action = "";
+  switch (state) {
+    case xiaozhi::State::Listening:
+      action = tr(STR_XIAOZHI_END_TALK);
+      break;
+    case xiaozhi::State::Ready:
+      action = tr(STR_XIAOZHI_TALK);
+      break;
+    case xiaozhi::State::Idle:
+      action = tr(STR_XIAOZHI_CONNECT);
+      break;
+    case xiaozhi::State::ActivationRequired:
+      action = tr(STR_XIAOZHI_CHECK_BIND);
+      break;
+    case xiaozhi::State::Error:
+      action = tr(STR_XIAOZHI_RETRY);
+      break;
+    default:
+      break;
+  }
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), action, tr(STR_MUSIC_VOLUME), tr(STR_MUSIC_VOLUME));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);

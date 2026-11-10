@@ -13,7 +13,7 @@ The user-supplied original board firmware `v2.5.2_waveshare-esp32-s3-epaper-3.97
 
 ## Implemented boundary
 
-Only the device's foreground XiaoZhi Activity invokes this client. The user selects Wi-Fi, syncs UTC, connects, enters the displayed code at `xiaozhi.me`, then presses Confirm to retry activation. It uses activation v1 with the actual station MAC and a stable namespaced client UUID derived from that MAC. No account password is collected. Session credentials are held in memory, are not logged or saved to SD, and are cleared on close.
+Only the device's foreground XiaoZhi Activity invokes this client. The setup page guides the user to `xiaozhi.me` for device binding and character and voice settings. An official activation code or challenge blocks voice until the service clears it. After binding, Confirm checks the status again. It uses activation v1 with the actual station MAC and a stable namespaced client UUID derived from that MAC. No account password is collected. Session credentials are held in memory, are not logged or saved to SD, and are cleared on close.
 
 The official OTA response selects the session transport: use WSS when provided, otherwise TLS MQTT plus AES-CTR UDP. Only authenticated official DNS names are accepted for TLS session endpoints. The UDP address/key is accepted only through the authenticated MQTT hello; numeric UDP endpoints are allowed. Audio is fixed to 16 kHz mono PCM16 at the HAL boundary. Input is encoded in 60 ms frames; Opus internally resamples server 24/48 kHz output to the 16 kHz decoder rate. Maximum Opus packet is 1,275 bytes, JSON/frame payload 4,096 bytes, JSON nesting eight, transient JSON allocation 24 KiB. Old/duplicate or malformed UDP packets are dropped. The TLS client verifies the certificate chain and hostname; redirects and insecure fallback are not supported.
 
@@ -23,7 +23,7 @@ The protocol does not advertise MCP, wake words, background recording, device co
 
 The owning Activity serializes the client on one cancellable foreground worker. It passes only bounded snapshots to its render thread. TLS I/O has bounded windows and cancellation checks. Opus uses the unmodified upstream fixed-point codec and a single preallocated 120,000-byte PSRAM pseudostack plus 64 guard bytes, released together with fallible encoder/decoder state on exit. The pseudostack only replaces upstream ALLOC arrays; SILK fixed local structures still consume real task stack. In 1.1.9-dev the foreground worker reserves 32 KiB of internal stack: the 1.1.8 Xtensa ELF's worker → Opus → SILK path already totals at least 17,072 bytes before deeper callees. Periodic encoded-frame and exit logs retain the actual stack low-water mark. The codec owner flag rejects a second concurrent instance.
 
-The input ADC/RX is enabled only during manual Listening by the Activity/HAL. Client::sendPcm also rejects PCM outside Listening. Speaking can be interrupted with abort followed by manual listen/start. MQTT tts.stop waits for a 500 ms UDP quiet period to drain reordered audio tails.
+The input ADC/RX is enabled only during manual Listening by the Activity/HAL. Client::sendPcm also rejects PCM outside Listening. A long Confirm press opens a fresh audio channel. Lifting the key disables input and sends the final padded Opus frame before listen/stop. The client waits for speech, drains the MQTT UDP audio tail after tts.stop or goodbye, then closes the audio channel. The MQTT control connection can serve subsequent turns.
 
 ## Trust review (2026-11-04)
 

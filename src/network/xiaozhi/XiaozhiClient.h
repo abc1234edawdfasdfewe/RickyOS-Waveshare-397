@@ -6,14 +6,13 @@
 
 namespace xiaozhi {
 
-enum class State : uint8_t { Idle, Connecting, ActivationRequired, Ready, Listening, Speaking, Error };
-enum class Error : uint8_t { None, Memory, Clock, Network, Tls, Protocol, Codec, Timeout, Cancelled };
+enum class State : uint8_t { Idle, Connecting, ActivationRequired, Ready, Listening, Waiting, Speaking, Error };
+enum class Error : uint8_t { None, Memory, Clock, Network, Tls, Protocol, Codec, Timeout, ReplyTimeout, Cancelled };
 
 struct Snapshot {
   State state = State::Idle;
   Error error = Error::None;
   char activationCode[24] = {};
-  char message[256] = {};
   char text[384] = {};
   uint32_t revision = 0;
 };
@@ -36,7 +35,8 @@ class Client {
   // inspect snapshot(). The official OTA endpoint supplies session credentials.
   bool begin(PcmSink sink, CancelCheck cancelled, void* context);
   bool retryActivation();
-  bool startListening();
+  // The optional check is sampled after opening the audio channel, before recording.
+  bool startListening(CancelCheck stillHeld = nullptr);
   bool stopListening();
   // Exactly INPUT_SAMPLES samples per call while Listening. Codec packets are
   // bounded; the caller accumulates partial I2S reads before calling this.

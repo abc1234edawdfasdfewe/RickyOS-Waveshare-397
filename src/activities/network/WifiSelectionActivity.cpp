@@ -42,7 +42,11 @@ bool readStationMac(uint8_t (&mac)[6]) {
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                              const bool autoConnect)
-    : Activity("WifiSelection", renderer, mappedInput), UiAppHost(renderer), allowAutoConnect(autoConnect) {}
+    : WifiSelectionActivity(renderer, mappedInput, autoConnect ? AutoConnect::AllSaved : AutoConnect::None) {}
+
+WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                             const AutoConnect autoConnect)
+    : Activity("WifiSelection", renderer, mappedInput), UiAppHost(renderer), autoConnectPolicy(autoConnect) {}
 
 void WifiSelectionActivity::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<WifiSelectionActivity*>(user);
@@ -204,13 +208,8 @@ void WifiSelectionActivity::onEnter() {
   app.on(ACTION_RETURN, &WifiSelectionActivity::onReturnEvent, this);
   app.setScreen(&WifiSelectionActivity::listScreen, this);
 
-  // Trigger first update to show scanning message
-  requestUpdate();
-
-  // Attempt to auto-connect to known networks. Try the last successful
-  // network first for speed, then scan and try any visible saved networks by
-  // signal strength. The user can interrupt this and show the scan result.
-  if (allowAutoConnect && savedCredentialCount != 0) {
+  // Try the last successful network before scanning the network list.
+  if (autoConnectPolicy != AutoConnect::None && savedCredentialCount != 0) {
     const std::string lastSsid = WIFI_STORE.getLastConnectedSsid();
     if (!lastSsid.empty()) {
       const auto cred = WIFI_STORE.findCredential(lastSsid);
@@ -219,11 +218,12 @@ void WifiSelectionActivity::onEnter() {
       }
     }
 
-    startWifiScan(true);
-    return;
+    if (autoConnectPolicy == AutoConnect::AllSaved) {
+      startWifiScan(true);
+      return;
+    }
   }
 
-  // Fallback to scanning
   startWifiScan();
 }
 
@@ -501,6 +501,10 @@ bool WifiSelectionActivity::tryNextSavedNetworkFromScan() {
 
 void WifiSelectionActivity::handleAutoConnectFailure() {
   LOG_DBG("WIFI", "Saved network failed: %s", selectedSSID.c_str());
+  if (autoConnectPolicy == AutoConnect::LastSaved) {
+    startWifiScan();
+    return;
+  }
   WiFi.disconnect();
 
   if (!networks.empty()) {
@@ -616,6 +620,11 @@ void WifiSelectionActivity::checkConnectionStatus() {
     // we use SPI for both
     {
       RenderLock lock(*this);
+      if (autoConnectPolicy == AutoConnect::LastSaved && enteredPassword.empty() && !usedSavedPassword) {
+        // An open network has no password prompt. Keep a credential entry so
+        // it can be found by the same last-network lookup next time.
+        WIFI_STORE.addCredential(selectedSSID, enteredPassword);
+      }
       WIFI_STORE.setLastConnectedSsid(selectedSSID);
     }
 

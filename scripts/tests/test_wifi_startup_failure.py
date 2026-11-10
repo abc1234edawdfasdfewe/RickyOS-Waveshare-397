@@ -13,6 +13,7 @@ class WifiStartupFailureTest(unittest.TestCase):
             'void WifiSelectionActivity::showNetworkError()',
             'void WifiSelectionActivity::startWifiScan(',
             'void WifiSelectionActivity::attemptConnection()',
+            'void WifiSelectionActivity::handleAutoConnectFailure()',
             'void WifiSelectionActivity::onScanEvent('))
         run_cpp(r'''
 #include <cassert>
@@ -21,6 +22,7 @@ class WifiStartupFailureTest(unittest.TestCase):
 #include <string>
 #include <vector>
 #define LOG_ERR(...) ((void)0)
+#define LOG_DBG(...) ((void)0)
 constexpr int WIFI_STA = 1, WIFI_SCAN_FAILED = -2;
 constexpr int WIFI_ALL_CHANNEL_SCAN = 0, WIFI_CONNECT_AP_BY_SIGNAL = 0;
 unsigned long millis() { return 0; }
@@ -45,7 +47,11 @@ struct {
 } WiFi;
 class WifiSelectionActivity {
  public:
- int renderer = 0, realNetworkCount = 0;
+ enum class AutoConnect { None, LastSaved, AllSaved };
+ AutoConnect autoConnectPolicy = AutoConnect::AllSaved;
+ int renderer = 0, realNetworkCount = 0, selectedNetworkIndex = 0;
+ int nextSavedAttempts = 0;
+ bool tryNextSavedNetworkFromScan() { ++nextSavedAttempts; return false; }
  bool autoConnecting = true, manualNetworkListRequested = false, selectedRequiresPassword = false;
  unsigned long connectionStartTime = 0;
  std::string connectedIP, connectionError, selectedSSID, enteredPassword;
@@ -59,6 +65,7 @@ class WifiSelectionActivity {
  void showNetworkError();
  void startWifiScan(bool autoScan = false);
  void attemptConnection();
+ void handleAutoConnectFailure();
  static void onScanEvent(const fui::ActionEvent&, void*);
 };
 ''' + methods + r'''
@@ -82,6 +89,18 @@ int main() {
  WiFi.scanResult = WIFI_SCAN_FAILED;
  activity.startWifiScan();
  assert(activity.state == WifiSelectionState::NETWORK_ERROR);
+
+ // XiaoZhi tries only the last network before handing control to the user.
+ WiFi.scanResult = -1;
+ activity.autoConnectPolicy = WifiSelectionActivity::AutoConnect::LastSaved;
+ activity.autoConnecting = true;
+ activity.handleAutoConnectFailure();
+ assert(activity.state == WifiSelectionState::SCANNING && !activity.autoConnecting);
+ assert(activity.nextSavedAttempts == 0);
+ // Other callers retain the existing saved-network search.
+ activity.autoConnectPolicy = WifiSelectionActivity::AutoConnect::AllSaved;
+ activity.handleAutoConnectFailure();
+ assert(activity.state == WifiSelectionState::SCANNING && activity.autoConnecting);
 }
 ''')
 

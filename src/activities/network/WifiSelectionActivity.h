@@ -50,6 +50,10 @@ enum class WifiSelectionState {
  * The onComplete callback receives true if connected successfully, false if cancelled.
  */
 class WifiSelectionActivity final : public Activity, private UiAppHost {
+ public:
+  enum class AutoConnect { None, LastSaved, AllSaved };
+
+ private:
   ButtonNavigator buttonNavigator;
 
   WifiSelectionState state = WifiSelectionState::SCANNING;
@@ -83,8 +87,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Whether network was connected using a saved password (skip save prompt)
   bool usedSavedPassword = false;
 
-  // Whether to attempt auto-connect on entry
-  const bool allowAutoConnect;
+  const AutoConnect autoConnectPolicy;
 
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
@@ -149,6 +152,7 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
 
  public:
   explicit WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool autoConnect = true);
+  WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, AutoConnect autoConnect);
   void onEnter() override;
   void onExit() override;
   void loop() override;

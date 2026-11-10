@@ -11,7 +11,7 @@ SOURCE = ROOT / 'src/activities/apps/xiaozhi/XiaozhiActivity.cpp'
 
 def fixture():
     source = SOURCE.read_text()
-    constants = '\n'.join(re.findall(r'constexpr uint32_t k(?:UiIntervalMs|WorkerStackBytes) = [^;]+;', source))
+    constants = '\n'.join(re.findall(r'constexpr uint32_t k(?:UiIntervalMs|WorkerStackBytes|TalkHoldMs) = [^;]+;', source))
     voice_io = source[source.index('struct VoiceIo {'):source.index('};', source.index('struct VoiceIo {')) + 2]
     program = r'''
 #include <algorithm>
@@ -27,7 +27,7 @@ def fixture():
 std::vector<std::string> events;
 uint32_t nowMs=0;
 uint32_t millis(){return nowMs;}
-constexpr int WIFI_OFF=0, pdPASS=1;
+constexpr int WIFI_OFF=0, pdPASS=1, WL_CONNECTED=3;
 constexpr uint32_t portMAX_DELAY=0xffffffff;
 #define LOG_ERR(...) do {} while(0)
 #define LOG_INF(...) recordLogInfo(__VA_ARGS__)
@@ -81,9 +81,18 @@ struct FakeClock {
 } halClock;
 struct FakeWiFi {
  int disconnects=0,offs=0;
+ bool connected=false;
+ int status()const{return connected?WL_CONNECTED:0;}
  void disconnect(bool erase){assert(!erase&&!taskLive);++disconnects;events.emplace_back("wifi-disconnect");}
  void mode(int mode){assert(mode==WIFI_OFF&&!taskLive);++offs;events.emplace_back("wifi-off");}
 } WiFi;
+struct {
+ std::string last, saved;
+ int loads=0;
+ void loadFromFile(){++loads;}
+ std::string getLastConnectedSsid()const{return last;}
+ bool hasSavedCredential(const std::string& ssid)const{return ssid==saved;}
+} WIFI_STORE;
 class HalPowerManager {
  public:struct Lock {
   Lock(){events.emplace_back("power-lock");}
@@ -92,7 +101,7 @@ class HalPowerManager {
 };
 xiaozhi::Snapshot remote;
 bool audioOpen=false,microphone=false,audioFails=false,inputToggleFails=false;
-int beginAudioCalls=0,readCalls=0,pcmPackets=0,playedSamples=0;
+int beginAudioCalls=0,readCalls=0,pcmPackets=0,playedSamples=0,paddedFrames=0;
 int stackWatermarkCalls=0;
 std::vector<int> frameLogPackets;
 unsigned uxTaskGetStackHighWaterMark(TaskHandle_t task){
@@ -133,6 +142,7 @@ xiaozhi::Client::PcmSink pcmSink=nullptr;
 xiaozhi::Client::CancelCheck cancelCheck=nullptr;
 void* ioContext=nullptr;
 bool serverSpeaking=false;
+std::function<void()> whileOpening;
 namespace xiaozhi {
 struct Client::Impl {};
 Client::Client(){events.emplace_back("client-create");}
@@ -142,10 +152,19 @@ bool Client::begin(PcmSink sink,CancelCheck cancelled,void* context){
  events.emplace_back("client-begin");return beginState==State::Ready;
 }
 bool Client::retryActivation(){events.emplace_back("retry-activation");remote.state=State::Ready;return true;}
-bool Client::startListening(){events.emplace_back("listen-start");remote.state=State::Listening;return true;}
-bool Client::stopListening(){events.emplace_back("listen-stop");remote.state=State::Ready;return true;}
-bool Client::sendPcm(const int16_t*,size_t samples){
- assert(remote.state==State::Listening&&microphone&&samples==INPUT_SAMPLES);
+bool Client::startListening(CancelCheck stillHeld){
+ if(whileOpening)whileOpening();
+ if(stillHeld&&!stillHeld(ioContext))return false;
+ events.emplace_back("listen-start");remote.state=State::Listening;return true;
+}
+bool Client::stopListening(){events.emplace_back("listen-stop");remote.state=State::Waiting;return true;}
+bool Client::sendPcm(const int16_t* pcm,size_t samples){
+ assert(remote.state==State::Listening&&samples==INPUT_SAMPLES);
+ if(!microphone){
+  assert(std::all_of(pcm,pcm+320,[](auto v){return v==123;}));
+  assert(std::all_of(pcm+320,pcm+samples,[](auto v){return v==0;}));
+  ++paddedFrames;
+ }
  ++pcmPackets;events.emplace_back("pcm-send");return true;
 }
 bool Client::poll(){
@@ -164,7 +183,13 @@ struct MappedInputManager {
  bool wasPressed(Button b)const{return press[static_cast<int>(b)];}
  bool wasReleased(Button b)const{return release[static_cast<int>(b)];}
  bool isPressed(Button b)const{return held[static_cast<int>(b)];}
- void clear(){press={};release={};held={};}
+ uint32_t heldMs=0;
+ bool longFired=false;
+ bool wasLongPressed(Button b,uint32_t threshold){
+  if(!isPressed(b)||heldMs<threshold||longFired)return false;
+  longFired=true;return true;
+ }
+ void clear(){press={};release={};held={};heldMs=0;longFired=false;}
 };
 struct Activity {
  MappedInputManager mappedInput;int updates=0;
@@ -175,12 +200,12 @@ struct Activity {
 struct {int goApps=0;void goToApps(){++goApps;}} activityManager;
 struct RenderLock {explicit RenderLock(Activity&) {}};
 struct XiaozhiActivity : Activity {
- enum class Command:uint8_t {None,Retry,Start,Stop};
+ enum class Command:uint8_t {None,Retry};
  enum class Failure:uint8_t {None,Audio,Memory,Clock,Wifi};
  struct Published {xiaozhi::Snapshot remote;Failure failure=Failure::None;uint32_t serial=0;};
  int snapshotLock_=0;
  Published published_,displayed_;
- std::atomic<bool> cancelled_{false},running_{false};
+ std::atomic<bool> cancelled_{false},running_{false},talkHeld_{false};
  std::atomic<Command> command_{Command::None};
  std::atomic<uint8_t> volume_{40};
  StaticSemaphore_t doneStorage_{};SemaphoreHandle_t done_=nullptr;TaskHandle_t task_=nullptr;
@@ -199,7 +224,7 @@ void setState(XiaozhiActivity& page,xiaozhi::State state){
 }
 '''
     program += constants + '\n' + voice_io + '\n'
-    for name in ('bool cancelled(', 'bool playSpeech(', 'void XiaozhiActivity::onEnter(',
+    for name in ('bool cancelled(', 'bool stillHeld(', 'bool playSpeech(', 'void XiaozhiActivity::onEnter(',
                  'void XiaozhiActivity::publish(', 'XiaozhiActivity::Published XiaozhiActivity::snapshot(',
                  'void XiaozhiActivity::startWorker(', 'void XiaozhiActivity::workerEntry(',
                  'void XiaozhiActivity::worker(', 'void XiaozhiActivity::stopWorker(',
@@ -224,13 +249,26 @@ page.mappedInput.clear();page.mappedInput.release[static_cast<int>(Button::Confi
 page.loop();assert(!page.waitForConfirmRelease_&&page.connections==0); // inherited release consumed
 page.loop();assert(page.connections==1); // next fresh release is actionable
 page.running_=true;
-for(const auto& choice:std::vector<std::pair<State,Command>>{
- {State::Ready,Command::Start},{State::Speaking,Command::Start},{State::Listening,Command::Stop},
- {State::ActivationRequired,Command::Retry},{State::Error,Command::Retry},{State::Idle,Command::Retry},
- {State::Connecting,Command::None}}){
- setState(page,choice.first);page.command_=Command::None;page.loop();
- assert(page.command_.load()==choice.second&&page.connections==1);
+WiFi.connected=true;
+const auto confirm=static_cast<int>(Button::Confirm);
+setState(page,State::Ready);
+page.loop();assert(!page.talkHeld_&&page.command_==Command::None); // short release
+page.mappedInput.clear();page.mappedInput.held[confirm]=true;
+page.mappedInput.heldMs=kTalkHoldMs-1;
+page.loop();assert(!page.talkHeld_);
+page.mappedInput.heldMs=kTalkHoldMs;
+page.loop();assert(page.talkHeld_&&page.mappedInput.longFired);
+setState(page,State::Connecting);page.loop();assert(page.talkHeld_);
+page.mappedInput.clear();
+page.mappedInput.press[static_cast<int>(Button::Up)]=true;
+page.loop();assert(!page.talkHeld_&&page.command_==Command::None); // suppressed release with volume input
+for(State state:{State::Waiting,State::Speaking,State::ActivationRequired,State::Error}){
+ setState(page,state);page.command_=Command::None;page.mappedInput.clear();
+ page.mappedInput.release[confirm]=true;page.loop();
+ const bool retries=state==State::ActivationRequired||state==State::Error;
+ assert(page.command_.load()==(retries?Command::Retry:Command::None)&&page.connections==1);
 }
+setState(page,State::Ready);
 for(bool up:{false,true})for(int initial:{0,3,40,97,100}){
  page.mappedInput.clear();page.mappedInput.release[static_cast<int>(Button::Confirm)]=true;
  page.mappedInput.press[static_cast<int>(up?Button::Up:Button::Down)]=true;
@@ -243,8 +281,8 @@ page.mappedInput.release[static_cast<int>(Button::Confirm)]=true;
 page.command_=Command::None;page.loop();assert(activityManager.goApps==1&&page.command_==Command::None);
 page.mappedInput.clear();
 for(State state:{State::Idle,State::Connecting,State::ActivationRequired,State::Ready,
-                State::Listening,State::Speaking,State::Error}){
- setState(page,state);assert(page.preventAutoSleep()==(state==State::Connecting||state==State::Listening||state==State::Speaking));
+                State::Listening,State::Waiting,State::Speaking,State::Error}){
+ setState(page,state);assert(page.preventAutoSleep()==(state==State::Connecting||state==State::Listening||state==State::Waiting||state==State::Speaking));
 }
 setState(page,State::Ready);page.displayed_.serial=0;page.published_.serial=1;
 nowMs=100;page.lastRenderMs_=0;int updates=page.updates;page.loop();
@@ -252,6 +290,24 @@ assert(page.updates==updates&&page.displayed_.serial==0);
 nowMs=kUiIntervalMs;page.loop();assert(page.updates==updates+1&&page.displayed_.serial==1);
 page.published_.remote.state=State::Speaking;++page.published_.serial;nowMs+=1;page.loop();
 assert(page.displayed_.remote.state==State::Speaking&&page.updates==updates+2);
+''')
+
+    def test_entry_only_auto_connects_a_saved_last_network_or_active_wifi(self):
+        self.check(r'''
+WIFI_STORE.saved="home";
+for(const char* last : {"", "other", "home"}){
+ WIFI_STORE.last=last;
+ XiaozhiActivity page;
+ page.onEnter();
+ assert(page.connections==(WIFI_STORE.last=="home"?1:0));
+ page.onExit();
+}
+assert(WIFI_STORE.loads==3);
+WiFi.connected=true;
+XiaozhiActivity shared;
+shared.onEnter();
+assert(shared.connections==1&&WIFI_STORE.loads==3);
+shared.onExit();
 ''')
 
     def test_sleep_exit_join_before_wifi_and_semaphore_deletion(self):
@@ -285,17 +341,18 @@ XiaozhiActivity page;activityCancel=&page.cancelled_;page.onEnter();page.startWo
 int step=0;
 afterDelay=[&]{
  switch(++step){
-  case 1:page.command_=Command::Start;break;
-  case 4:serverSpeaking=true;break;
-  case 5:remote.state=State::Ready;page.command_=Command::Start;break;
-  case 8:page.command_=Command::Stop;break;
-  case 9:page.cancelled_=true;break;
+  case 1:page.talkHeld_=true;break;
+  case 4:page.talkHeld_=false;break;
+  case 5:serverSpeaking=true;break;
+  case 6:remote.state=State::Ready;page.talkHeld_=true;break;
+  case 7:page.talkHeld_=false;break;
+  case 8:page.cancelled_=true;break;
  }
- assert(step<=9);
+ assert(step<=8);
 };
 runPending();
 assert(!page.running_&&page.done_->available&&!taskLive);
-assert(pcmPackets==2&&playedSamples==120&&readCalls==8);
+assert(pcmPackets==2&&playedSamples==120&&readCalls==6&&paddedFrames==1);
 assert(frameLogPackets==std::vector<int>{1}&&stackWatermarkCalls==2);
 assert(std::count(events.begin(),events.end(),"mic-on")==2);
 assert(std::count(events.begin(),events.end(),"mic-off")==2);
@@ -316,7 +373,7 @@ failed.startWorker();runPending();assert(failed.snapshot().failure==XiaozhiActiv
 assert(std::find(events.begin(),events.end(),"client-create")==events.end());failed.onExit();audioFails=false;
 // An input-toggle failure stops the worker and closes the transport/audio.
 events.clear();XiaozhiActivity gate;activityCancel=&gate.cancelled_;gate.onEnter();inputToggleFails=true;
-afterDelay=[&]{gate.command_=Command::Start;};gate.startWorker();runPending();
+afterDelay=[&]{gate.talkHeld_=true;};gate.startWorker();runPending();
 assert(gate.snapshot().failure==XiaozhiActivity::Failure::Audio&&gate.snapshot().remote.state==State::Error);
 assert(event("client-close")<event("audio-end")&&!audioOpen&&!microphone);
 afterDelay={};gate.onExit();inputToggleFails=false;
@@ -336,12 +393,20 @@ for(State initial:{State::ActivationRequired,State::Error}){
  }
  afterDelay={};retry.onExit();
 }
+// A lift during the TLS/hello handshake never starts the microphone.
+events.clear();XiaozhiActivity early;activityCancel=&early.cancelled_;early.onEnter();
+whileOpening=[&]{early.talkHeld_=false;};
+int delays=0;afterDelay=[&]{if(++delays==1)early.talkHeld_=true;else early.cancelled_=true;};
+early.startWorker();runPending();
+assert(std::find(events.begin(),events.end(),"listen-start")==events.end());
+assert(std::find(events.begin(),events.end(),"mic-on")==events.end());
+whileOpening={};afterDelay={};early.onExit();
 // Stack diagnostics sample the first encoded frame and then every 50 frames,
 // with one final sample after transport/audio release, without per-frame logs.
 events.clear();frameLogPackets.clear();pcmPackets=0;stackWatermarkCalls=0;
 XiaozhiActivity sustained;activityCancel=&sustained.cancelled_;sustained.onEnter();int turns=0;
 afterDelay=[&]{
- if(++turns==1)sustained.command_=Command::Start;
+ if(++turns==1)sustained.talkHeld_=true;
  if(pcmPackets==101)sustained.cancelled_=true;
  assert(turns<=310);
 };

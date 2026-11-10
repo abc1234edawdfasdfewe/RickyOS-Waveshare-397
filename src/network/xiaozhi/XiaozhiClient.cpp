@@ -36,6 +36,11 @@ namespace {
 constexpr char OTA_HOST[] = "api.tenclass.net";
 constexpr char OTA_PATH[] = "/xiaozhi/ota/";
 constexpr const char* BOARD = wire::BOARD_TYPE;
+constexpr uint32_t HELLO_TIMEOUT_MS = 10000;
+constexpr uint32_t REPLY_TIMEOUT_MS = 30000;
+constexpr uint32_t SPEECH_IDLE_MS = 15000;
+constexpr uint32_t UDP_TAIL_MS = 750;
+constexpr uint32_t UDP_SEND_GRACE_MS = 120;
 constexpr size_t OPUS_SCRATCH = 120000;  // Upstream fixed-point pseudostack budget.
 std::atomic_flag codecOwner = ATOMIC_FLAG_INIT;
 
@@ -95,6 +100,29 @@ class JsonAllocator : public ArduinoJson::Allocator {
   }
 };
 
+// PubSubClient treats every byte returned by read() as data after
+// available() reports bytes. SecureClient can report encrypted TCP bytes
+// before wolfSSL has a complete record. Never give MQTT a synthetic 0xff
+// for that temporary lack of plaintext. Drop the stream if it stalls mid-frame.
+class VoiceTls final : public freeink::SecureClient {
+ public:
+  using SecureClient::read;
+  using SecureClient::write;
+
+  int read() override {
+    const uint32_t start = millis();
+    uint8_t byte;
+    while (connected() && millis() - start < 1000) {
+      const int n = SecureClient::read(&byte, 1);
+      if (n == 1) return byte;
+      if (n < 0) break;
+      delay(1);
+    }
+    stop();
+    return -1;
+  }
+};
+
 size_t base64(const uint8_t* source, size_t length, char* out, size_t capacity) {
   static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const size_t need = (length + 2) / 3 * 4;
@@ -119,17 +147,17 @@ struct Client::Impl {
   PcmSink sink = nullptr;
   CancelCheck cancellation = nullptr;
   void* context = nullptr;
-  freeink::SecureClient tls;
+  VoiceTls tls;
   PubSubClient mqtt{tls};
   WiFiUDP udp;
   WC_RNG rng{};
   Aes aes{};
   bool rngReady = false, aesReady = false, ownsCodec = false;
   bool websocket = false, channelReady = false, activationChallenge = false;
-  bool ttsEnding = false;
+  bool ttsEnding = false, serverEnded = false, heardSpeech = false;
   uint8_t wsVersion = 3, fragmentedOpcode = 0;
-  uint32_t localSequence = 0, remoteSequence = 0, sentSamples = 0, lastIncoming = 0;
-  uint32_t lastAudio = 0;
+  uint32_t localSequence = 0, remoteSequence = 0, sentSamples = 0;
+  uint32_t replyStarted = 0, lastAudio = 0, ttsEndedAt = 0;
   uint16_t mqttPort = 8883, udpPort = 0;
   IPAddress udpAddress;
   char deviceId[18] = {}, clientId[37] = {}, host[96] = {}, path[256] = {};
@@ -154,6 +182,10 @@ struct Client::Impl {
     }
   }
   bool fail(Error error) {
+    if (!cancelled() && status.state != State::Error)
+      LOG_ERR("XZ", "Voice failure state=%u error=%u transport=%s frames=%lu", static_cast<unsigned>(status.state),
+              static_cast<unsigned>(error), websocket ? "wss" : "mqtt",
+              static_cast<unsigned long>(sentSamples / Client::INPUT_SAMPLES));
     set(State::Error, cancelled() ? Error::Cancelled : error);
     return false;
   }
@@ -253,6 +285,12 @@ struct Client::Impl {
       return fail(Error::Network);
     char header[512];
     if (!line(header, sizeof(header)) || sscanf(header, "HTTP/%*s %d", &code) != 1) return fail(Error::Protocol);
+    if (activate) {
+      // Activation v1 is status-only. A 202 or 200 need not carry a body.
+      bodyLength = 0;
+      tls.stop();
+      return true;
+    }
     bool chunked = false;
     long length = -1;
     unsigned headerBytes = 0;
@@ -295,7 +333,7 @@ struct Client::Impl {
     set(State::Connecting);
     memset(token, 0, sizeof(token));
     memset(password, 0, sizeof(password));
-    status.activationCode[0] = status.message[0] = 0;
+    status.activationCode[0] = 0;
     int code = 0;
     size_t size = 0;
     if (!http(false, code, size)) return false;
@@ -304,11 +342,11 @@ struct Client::Impl {
     JsonDocument doc(&allocator);
     if (deserializeJson(doc, frame, size, DeserializationOption::NestingLimit(8))) return fail(Error::Protocol);
     const auto activation = doc["activation"];
-    activationChallenge = activation["challenge"].is<const char*>();
-    if (activation["code"].is<const char*>()) {
-      if (!field(activation["code"], status.activationCode)) return fail(Error::Protocol);
-      const char* message = activation["message"] | "xiaozhi.me";
-      copyText(status.message, sizeof(status.message), message);
+    const char* challenge = activation["challenge"] | "";
+    activationChallenge = *challenge != 0;
+    if (activationChallenge || activation["code"].is<const char*>()) {
+      if (!activation["code"].isNull() && !field(activation["code"], status.activationCode, false))
+        return fail(Error::Protocol);
       set(State::ActivationRequired);
       ++status.revision;
       return false;
@@ -347,7 +385,8 @@ struct Client::Impl {
       }
       if (!wire::officialHost(host)) return fail(Error::Protocol);
     }
-    return connect();
+    set(State::Ready);
+    return true;
   }
   bool wsSend(uint8_t opcode, const uint8_t* data, size_t size) {
     if (size > wire::MAX_JSON) return false;
@@ -431,13 +470,17 @@ struct Client::Impl {
     return accepted && upgraded;
   }
   bool connect() {
-    configureTls();
+    set(State::Connecting);
     channelReady = false;
+    fragmentedOpcode = 0;
+    fragmentedLength = 0;
+    serverEnded = ttsEnding = heardSpeech = false;
     session[0] = 0;
     remoteSequence = localSequence = sentSamples = 0;
     if (websocket) {
-      if (!connectWebsocket()) return fail(Error::Protocol);
-    } else {
+      if (!connectWebsocket()) return status.state == State::Error ? false : fail(Error::Protocol);
+    } else if (!mqtt.connected()) {
+      configureTls();
       if (!mqtt.setBufferSize(wire::MAX_JSON + 256)) return fail(Error::Memory);
       mqtt.setServer(host, mqttPort);
       mqtt.setKeepAlive(60);
@@ -460,8 +503,9 @@ struct Client::Impl {
              "\"audio_params\":{\"format\":\"opus\",\"sample_rate\":16000,\"channels\":1,\"frame_duration\":60}}",
              websocket ? wsVersion : 3, websocket ? "websocket" : "udp");
     if (!sendText(hello)) return fail(Error::Network);
-    lastIncoming = millis();
-    while (!channelReady && status.state != State::Error && !cancelled() && millis() - lastIncoming < 10000) {
+    const uint32_t helloStarted = millis();
+    while (!channelReady && status.state != State::Error && !cancelled() &&
+           millis() - helloStarted < HELLO_TIMEOUT_MS) {
       if (!pump()) return false;
       delay(1);
     }
@@ -500,13 +544,16 @@ struct Client::Impl {
     return true;
   }
   bool receiveAudio(const uint8_t* bytes, size_t length) {
-    if (status.state == State::Listening) return true;  // Manual half duplex: no speaker-to-mic feedback.
+    if (status.state != State::Waiting && status.state != State::Speaking) return true;
     if (!decoder || length == 0 || length > wire::MAX_OPUS) return fail(Error::Protocol);
-    lastAudio = millis();
-    set(State::Speaking);  // Audio can beat the control-channel tts.start.
     const int samples = opus_decode(decoder, bytes, length, decoded, std::size(decoded), 0);
-    if (samples < 0 || !scratchIntact()) return fail(Error::Codec);
+    if (!scratchIntact()) return false;
+    if (samples < 0 && !websocket) return true;  // A bad UDP datagram must not end the reply.
+    if (samples < 0) return fail(Error::Codec);
     if (samples && (!sink || !sink(decoded, samples, context))) return fail(Error::Network);
+    heardSpeech = heardSpeech || samples > 0;
+    lastAudio = millis();
+    set(State::Speaking);  // UDP audio can arrive before its control message.
     return true;
   }
   bool parseMessage(const uint8_t* bytes, size_t size) {
@@ -515,8 +562,8 @@ struct Client::Impl {
     JsonDocument doc(&allocator);
     if (deserializeJson(doc, bytes, size, DeserializationOption::NestingLimit(8))) return fail(Error::Protocol);
     const char* type = doc["type"] | "";
-    lastIncoming = millis();
     if (strcmp(type, "hello") == 0) {
+      if (status.state != State::Connecting || channelReady) return true;
       if (!field(doc["session_id"], session) || !wire::validSession(session)) return fail(Error::Protocol);
       const char* transport = doc["transport"] | "";
       const int rate = doc["audio_params"]["sample_rate"] | 24000;
@@ -528,7 +575,9 @@ struct Client::Impl {
         if (strcmp(transport, "websocket") != 0) return fail(Error::Protocol);
       } else {
         const char* server = doc["udp"]["server"] | "";
-        udpPort = doc["udp"]["port"] | 0;
+        const int port = doc["udp"]["port"] | 0;
+        if (port <= 0 || port > UINT16_MAX) return fail(Error::Protocol);
+        udpPort = port;
         const char* keyHex = doc["udp"]["key"] | "";
         const char* nonceHex = doc["udp"]["nonce"] | "";
         // The endpoint is authenticated by the MQTT TLS channel. Official UDP
@@ -540,34 +589,32 @@ struct Client::Impl {
         if (wc_AesSetKey(&aes, key, 16, nullptr, AES_ENCRYPTION) != 0) return fail(Error::Codec);
       }
       channelReady = true;
-    } else if (strcmp(type, "tts") == 0) {
-      const char* state = doc["state"] | "";
-      if (strcmp(state, "start") == 0) {
-        ttsEnding = false;
-        lastAudio = millis();
-        if (status.state != State::Listening) set(State::Speaking);
-      } else if (strcmp(state, "stop") == 0) {
-        // MQTT control can overtake its UDP audio tail. Keep the speaker state
-        // for a bounded quiet period; WebSocket has ordered text/audio frames.
-        if (websocket && status.state != State::Listening)
-          set(State::Ready);
-        else
-          ttsEnding = true;
-      }
-      if (doc["text"].is<const char*>()) {
-        copyText(status.text, sizeof(status.text), doc["text"]);
-        ++status.revision;
-      }
-    } else if (strcmp(type, "stt") == 0) {
-      if (doc["text"].is<const char*>()) {
-        copyText(status.text, sizeof(status.text), doc["text"]);
-        ++status.revision;
-      }
-    } else if (strcmp(type, "goodbye") == 0) {
-      // A broker can deliver the previous channel's delayed goodbye after a
-      // reconnect. Only the current MQTT session may close this channel.
+    } else if (channelReady) {
       const char* incomingSession = doc["session_id"] | "";
-      if (websocket || (channelReady && *session && strcmp(incomingSession, session) == 0)) return fail(Error::Network);
+      if (*incomingSession && strcmp(incomingSession, session) != 0) return true;
+      if (strcmp(type, "goodbye") == 0) {
+        if (websocket || *incomingSession) {
+          if (status.state == State::Listening) return fail(Error::Network);
+          // Finish after pump() returns; do not mutate the MQTT connection
+          // from its callback. UDP audio may still be in flight.
+          serverEnded = true;
+          ttsEndedAt = millis();
+        }
+      } else if (status.state == State::Waiting || status.state == State::Speaking) {
+        if (strcmp(type, "tts") == 0) {
+          const char* state = doc["state"] | "";
+          if (strcmp(state, "start") == 0) {
+            ttsEnding = false;
+          } else if (strcmp(state, "stop") == 0) {
+            ttsEnding = true;
+            ttsEndedAt = millis();
+          }
+        }
+        if ((strcmp(type, "tts") == 0 || strcmp(type, "stt") == 0) && doc["text"].is<const char*>()) {
+          copyText(status.text, sizeof(status.text), doc["text"]);
+          ++status.revision;
+        }
+      }
     }
     // No MCP, remote shell, OTA update, volume control or reboot commands are advertised or executed.
     return true;
@@ -619,7 +666,6 @@ struct Client::Impl {
       data += 4;
       payload -= 4;
     }
-    lastIncoming = millis();
     return receiveAudio(data, payload);
   }
   bool pump() {
@@ -627,6 +673,7 @@ struct Client::Impl {
     if (websocket) return pumpWebsocket();
     if (!mqtt.loop() || !mqtt.connected()) return fail(Error::Network);
     if (status.state == State::Error) return false;
+    if (!channelReady) return true;
     const int length = udp.parsePacket();
     if (length <= 0) return true;
     if (length > static_cast<int>(sizeof(packet)) || udp.remoteIP() != udpAddress || udp.remotePort() != udpPort) {
@@ -640,25 +687,79 @@ struct Client::Impl {
     if (wc_AesSetIV(&aes, iv) != 0 || wc_AesCtrEncrypt(&aes, packet + 16, packet + 16, n - 16) != 0)
       return fail(Error::Codec);
     remoteSequence = wire::be32(packet + 12);
-    lastIncoming = millis();
     return receiveAudio(packet + 16, n - 16);
   }
-  bool listen(bool start) {
-    if (!channelReady || status.state == State::Error) return false;
-    char text[256];
-    if (start && status.state == State::Speaking) {
-      snprintf(text, sizeof(text), "{\"session_id\":\"%s\",\"type\":\"abort\"}", session);
-      if (!sendText(text)) return fail(Error::Network);
+  void finishTurn() {
+    if (channelReady && !websocket && !serverEnded && !cancelled()) {
+      char text[160];
+      snprintf(text, sizeof(text), "{\"session_id\":\"%s\",\"type\":\"goodbye\"}", session);
+      if (!sendText(text)) tls.stop();
     }
-    snprintf(text, sizeof(text), "{\"session_id\":\"%s\",\"type\":\"listen\",\"state\":\"%s\"%s}", session,
-             start ? "start" : "stop", start ? ",\"mode\":\"manual\"" : "");
+    udp.stop();
+    if (websocket) tls.stop();
+    channelReady = false;
+    session[0] = 0;
+    ttsEnding = serverEnded = false;
+    set(State::Ready);
+  }
+  bool startListening(CancelCheck stillHeld) {
+    if (status.state != State::Ready || cancelled()) return false;
+    if (!connect()) return false;
+    if (stillHeld && !stillHeld(context)) {
+      finishTurn();
+      return false;
+    }
+    if (!initCodec() || opus_encoder_ctl(encoder, OPUS_RESET_STATE) != OPUS_OK ||
+        opus_decoder_ctl(decoder, OPUS_RESET_STATE) != OPUS_OK)
+      return status.state == State::Error ? false : fail(Error::Codec);
+    if (stillHeld && !stillHeld(context)) {
+      finishTurn();
+      return false;
+    }
+    char text[192];
+    snprintf(text, sizeof(text), "{\"session_id\":\"%s\",\"type\":\"listen\",\"state\":\"start\",\"mode\":\"manual\"}",
+             session);
     if (!sendText(text)) return fail(Error::Network);
-    if (start) {
-      ttsEnding = false;
-      opus_encoder_ctl(encoder, OPUS_RESET_STATE);
-      sentSamples = 0;
+    status.text[0] = 0;
+    set(State::Listening);
+    return true;
+  }
+  bool stopListening() {
+    if (status.state != State::Listening) return false;
+    if (sentSamples == 0) {
+      finishTurn();
+      return true;
     }
-    set(start ? State::Listening : State::Ready);
+    // UDP audio and MQTT control use different sockets. Give the last audio
+    // datagram a short head start before asking the service to transcribe.
+    if (!websocket) delay(UDP_SEND_GRACE_MS);
+    if (cancelled()) return fail(Error::Cancelled);
+    char text[192];
+    snprintf(text, sizeof(text), "{\"session_id\":\"%s\",\"type\":\"listen\",\"state\":\"stop\"}", session);
+    if (!sendText(text)) return fail(Error::Network);
+    replyStarted = lastAudio = millis();
+    set(State::Waiting);
+    return true;
+  }
+  bool poll() {
+    if (status.state == State::ActivationRequired) return !cancelled();
+    if (status.state == State::Error) return false;
+    if (!channelReady) {
+      if (!websocket && mqtt.connected()) mqtt.loop();
+      return true;
+    }
+    if (!pump()) return false;
+    const uint32_t now = millis();
+    if ((ttsEnding || serverEnded) &&
+        (websocket || (now - ttsEndedAt >= UDP_TAIL_MS && now - lastAudio >= UDP_TAIL_MS))) {
+      const bool emptyReply = !heardSpeech && (status.state == State::Waiting || status.state == State::Speaking);
+      finishTurn();
+      if (emptyReply) return fail(Error::ReplyTimeout);
+    } else if ((status.state == State::Waiting && now - replyStarted >= REPLY_TIMEOUT_MS) ||
+               (status.state == State::Speaking && now - lastAudio >= SPEECH_IDLE_MS)) {
+      finishTurn();
+      return fail(Error::ReplyTimeout);
+    }
     return true;
   }
   bool sendPcm(const int16_t* data, size_t samples) {
@@ -745,7 +846,6 @@ bool Client::begin(PcmSink sink, CancelCheck cancelled, void* context) {
   p.rngReady = true;
   if (wc_AesInit(&p.aes, nullptr, INVALID_DEVID) != 0) return p.fail(Error::Memory);
   p.aesReady = true;
-  if (!p.initCodec()) return false;
   return p.provision();
 }
 bool Client::retryActivation() {
@@ -759,21 +859,10 @@ bool Client::retryActivation() {
   }
   return impl_->provision();
 }
-bool Client::startListening() { return impl_ && impl_->listen(true); }
-bool Client::stopListening() { return impl_ && impl_->listen(false); }
+bool Client::startListening(CancelCheck stillHeld) { return impl_ && impl_->startListening(stillHeld); }
+bool Client::stopListening() { return impl_ && impl_->stopListening(); }
 bool Client::sendPcm(const int16_t* data, size_t count) { return impl_ && impl_->sendPcm(data, count); }
-bool Client::poll() {
-  if (!impl_) return false;
-  if (impl_->status.state == State::ActivationRequired) return !impl_->cancelled();
-  if (!impl_->channelReady || impl_->status.state == State::Error) return false;
-  if (millis() - impl_->lastIncoming > 120000) return impl_->fail(Error::Timeout);
-  if (!impl_->pump()) return false;
-  if (impl_->ttsEnding && impl_->status.state == State::Speaking && millis() - impl_->lastAudio > 500) {
-    impl_->ttsEnding = false;
-    impl_->set(State::Ready);
-  }
-  return true;
-}
+bool Client::poll() { return impl_ && impl_->poll(); }
 void Client::close() {
   impl_.reset();
   fallbackError_ = Error::None;
@@ -793,7 +882,7 @@ Client::Client() : fallbackError_(Error::Network) {}
 Client::~Client() = default;
 bool Client::begin(PcmSink, CancelCheck, void*) { return false; }
 bool Client::retryActivation() { return false; }
-bool Client::startListening() { return false; }
+bool Client::startListening(CancelCheck) { return false; }
 bool Client::stopListening() { return false; }
 bool Client::sendPcm(const int16_t*, size_t) { return false; }
 bool Client::poll() { return false; }

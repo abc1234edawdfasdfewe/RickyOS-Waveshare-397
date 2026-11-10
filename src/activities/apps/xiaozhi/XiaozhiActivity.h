@@ -21,7 +21,7 @@ class XiaozhiActivity final : public Activity {
   bool preventAutoSleep() override;
 
  private:
-  enum class Command : uint8_t { None, Retry, Start, Stop };
+  enum class Command : uint8_t { None, Retry };
   enum class Failure : uint8_t { None, Audio, Memory, Clock, Wifi };
   struct Published {
     xiaozhi::Snapshot remote;
@@ -34,6 +34,7 @@ class XiaozhiActivity final : public Activity {
   Published displayed_;
   std::atomic<bool> cancelled_{false};
   std::atomic<bool> running_{false};
+  std::atomic<bool> talkHeld_{false};
   std::atomic<Command> command_{Command::None};
   std::atomic<uint8_t> volume_{40};
   StaticSemaphore_t doneStorage_{};
