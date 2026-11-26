@@ -50,7 +50,7 @@ def is_within(path, root):
 def apply_patches(project_dir, dependency_dir):
     project = Path(project_dir).resolve()
     dependency = Path(dependency_dir).resolve()
-    local_root = project / ".pio" / "libdeps"
+    local_root = (project / ".pio" / "libdeps").resolve()
     if not is_within(dependency, local_root):
         raise RuntimeError("SdFat must be inside this project's .pio/libdeps")
     properties = dependency / "library.properties"

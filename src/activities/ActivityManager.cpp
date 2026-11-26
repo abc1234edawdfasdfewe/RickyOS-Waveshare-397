@@ -27,6 +27,9 @@
 #endif
 #endif
 #include "apps/AppsMenuActivity.h"
+#if defined(CROSSMUX_EXPERIMENTAL_FANQIE)
+#include "apps/fanqie/FanqieActivity.h"
+#endif
 #ifndef RICKYOS_PRODUCT
 #include "apps/airpage/AirPageActivity.h"
 #endif
@@ -795,6 +798,10 @@ void ActivityManager::goToMusicPlayer() { replaceActivityWith<MusicPlayerActivit
 void ActivityManager::goToNetease() { replaceActivityWith<NeteaseActivity>(); }
 #endif
 void ActivityManager::goToXiaozhi() { replaceActivityWith<XiaozhiActivity>(); }
+#endif
+
+#if defined(CROSSMUX_EXPERIMENTAL_FANQIE)
+void ActivityManager::goToFanqie() { replaceActivityWith<FanqieActivity>(); }
 #endif
 
 #ifndef RICKYOS_PRODUCT

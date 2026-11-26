@@ -173,6 +173,9 @@ class ActivityManager {
 #endif
   void goToXiaozhi();
 #endif
+#if defined(CROSSMUX_EXPERIMENTAL_FANQIE)
+  void goToFanqie();
+#endif
 #ifndef RICKYOS_PRODUCT
   void goToAirPage();
 #endif

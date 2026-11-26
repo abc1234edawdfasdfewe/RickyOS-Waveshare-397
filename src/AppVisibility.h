@@ -26,7 +26,8 @@ enum class AppId : uint8_t {
   MusicPlayer = 17,
   Xiaozhi = 18,
   Netease = 19,
-  Count = 20,
+  Fanqie = 21,
+  Count = 22,
 };
 
 constexpr uint32_t appBit(const AppId id) { return uint32_t{1} << static_cast<uint8_t>(id); }

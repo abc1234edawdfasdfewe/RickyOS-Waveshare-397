@@ -34,6 +34,9 @@ struct AppEntry {
 };
 
 constexpr AppEntry kAppEntries[] = {
+#if defined(CROSSMUX_EXPERIMENTAL_FANQIE)
+    {AppId::Fanqie, StrId::STR_FANQIE_TITLE, UIIcon::WeRead, &ActivityManager::goToFanqie},
+#endif
     {AppId::FileTransfer, StrId::STR_FILE_TRANSFER, UIIcon::Transfer, &ActivityManager::goToFileTransfer},
     {AppId::OpdsBrowser, StrId::STR_OPDS_BROWSER, UIIcon::Opds, &ActivityManager::goToBrowser},
 #ifdef ENABLE_CHINESE_VERSION

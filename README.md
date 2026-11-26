@@ -2,7 +2,7 @@
 
 > **Waveshare ESP32-S3-ePaper-3.97 私有适配分支**
 > 本分支基于 `chinoryunqin/RickyOS` 的 `main`（`ecfc977e6dd2fa93ef3a1f237ea0c0e48ad292ae`），
-> `1.1.18-dev` 提供小智绑定指引、按住说话及已保存 Wi-Fi 自动重连。适配目标为 800×480 / 16 MiB Flash / 8 MiB PSRAM 的 Waveshare 3.97。
+> `1.1.20-dev` 新增番茄小说搜索、分类榜单和章节阅读，修复其 TLS 内存不足；保留小智绑定指引、按住说话及已保存 Wi-Fi 自动重连。适配目标为 800×480 / 16 MiB Flash / 8 MiB PSRAM 的 Waveshare 3.97。
 
 本分支加入手动按键小智 AI 对话、本地 MP3、网易云扫码登录/歌单/播放、永久 `/music/` 曲库，以及独立网易云图标。
 已有完整音乐文件会复用；网易云音频先完整下载再播放。后台录音、唤醒词和边下载边播放不在当前功能中。
@@ -21,6 +21,7 @@ pio run -e rickyos_waveshare_epaper_397
 升级槽位需要根据设备分区和 OTA 状态决定；本仓库保存源码，不收录设备整机备份、登录态、原始日志或固件二进制。
 
 - [设备适配说明](docs/rickyos-waveshare-397.md)
+- [番茄小说操作与实现](docs/rickyos-fanqie.md)
 - [音频功能与边界](docs/rickyos-media.md)
 - [网易云与永久曲库](docs/rickyos-netease.md)
 - [验证记录与来源](docs/waveshare-397-validation.md)
